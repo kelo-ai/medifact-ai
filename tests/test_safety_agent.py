@@ -61,10 +61,10 @@ def test_uncited_answer_blocked(conn, user_id):
     assert d.status == "block"
 
 
-def test_invalid_citation_warns(conn, user_id):
+def test_invalid_citation_blocks_in_safety(conn, user_id):
     d = SafetyAgent(conn, use_llm_verifier=False).check_answer("Glucophage [RX-1] and Lipitor [RX-99].",
                                                                "", {"RX-1"}, user_id)
-    assert d.status == "warn"
+    assert d.status == "block"
 
 
 def test_not_found_answer_passes(conn, user_id):

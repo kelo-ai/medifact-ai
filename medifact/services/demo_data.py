@@ -285,7 +285,7 @@ def seed_demo(conn: sqlite3.Connection, now: datetime | None = None) -> int:
         rx_id, _ = records.save_prescription(uid, doc_id, _verified_rx(rx, meds),
                                              {"extraction_method": "ocr", "ocr_mean_confidence": 88.0})
         records.index_prescription(uid, rx_id)
-        meds_agent.schedule_prescription(uid, rx_id, rx["date"], today=now.date())
+        meds_agent.schedule_prescription(uid, rx_id, rx["date"], today=now.date(), backfill=True)
 
     lab_agent_reports = []
     for i in range(3):
@@ -297,11 +297,6 @@ def seed_demo(conn: sqlite3.Connection, now: datetime | None = None) -> int:
         records.index_lab_report(uid, rid)
         lab_agent_reports.append(rid)
 
-    # Augmentin course finished → inactive
-    for m in repo.list_medicines(conn, uid):
-        if m["name"] == "Augmentin":
-            repo.set_medicine_active(conn, uid, m["id"], False)
-
     # 14 days of dose history, ~85% adherence (seeded, reproducible)
     rnd = random.Random(42)
     cutoff = now.strftime("%Y-%m-%d %H:%M")
@@ -311,5 +306,9 @@ def seed_demo(conn: sqlite3.Connection, now: datetime | None = None) -> int:
         if d["scheduled_at"][:10] == now.date().isoformat():
             status = "taken"
         repo.update_dose_status(conn, uid, d["id"], status)
+    # Augmentin course finished → inactive (after its history is recorded)
+    for m in repo.list_medicines(conn, uid):
+        if m["name"] == "Augmentin":
+            repo.set_medicine_active(conn, uid, m["id"], False)
     meds_agent.refresh(uid, now)
     return uid

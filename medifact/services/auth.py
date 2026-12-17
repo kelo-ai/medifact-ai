@@ -14,6 +14,7 @@ from medifact.services import audit
 
 MAX_FAILED = 5
 LOCK_MINUTES = 5
+_DUMMY_HASH = bcrypt.hashpw(b"medifact-dummy-password", bcrypt.gensalt()).decode("ascii")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -68,6 +69,7 @@ def login(conn: sqlite3.Connection, email: str, password: str, now: datetime | N
     user = repo.get_user_by_email(conn, email or "")
     generic = "Incorrect email or password."
     if not user:
+        check_password(password or "", _DUMMY_HASH)  # same bcrypt cost whether or not the account exists
         return LoginResult(False, message=generic)
     if user["locked_until"]:
         until = datetime.fromisoformat(user["locked_until"])

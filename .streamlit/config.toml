@@ -11,3 +11,6 @@ showSidebarNavigation = true
 
 [server]
 maxUploadSize = 10
+
+[browser]
+gatherUsageStats = false

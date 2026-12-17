@@ -74,6 +74,10 @@ class RecordsAgent:
         from medifact.agents.medication_agent import assess_medicine
 
         meta = extraction_meta or {}
+        if document_id and (existing := repo.find_prescription_by_document(self.conn, user_id, document_id)):
+            # retry after a later step failed: reuse the saved record instead of duplicating it
+            ids = [m["id"] for m in repo.list_medicines(self.conn, user_id, prescription_id=existing["id"])]
+            return existing["id"], ids
         rx_id = repo.add_prescription(
             self.conn, user_id, document_id, verified.doctor_name, verified.clinic, verified.prescription_date,
             verified.diagnosis_as_written, meta.get("raw_ocr_text"), json.dumps(meta.get("extraction") or {}),
@@ -102,6 +106,13 @@ class RecordsAgent:
                        f"{DOC_TYPE_LABELS.get(doc_type, 'Record')} dated {event_date}: {title}. {summary}")
         return ev
 
+    def _clear_index(self, user_id: int, ref_table: str, ref_id: int, children: list[tuple[str, int]]) -> None:
+        """Make indexing idempotent (safe to retry)."""
+        repo.delete_timeline_for(self.conn, user_id, ref_table, ref_id)
+        repo.delete_chunks(self.conn, user_id, ref_table, ref_id)
+        for table, cid in children:
+            repo.delete_chunks(self.conn, user_id, table, cid)
+
     # ------------------------------------------------------------------ indexing (timeline + chunks)
     def index_prescription(self, user_id: int, prescription_id: int) -> dict:
         from medifact.services.frequency_parser import parse_frequency
@@ -110,6 +121,7 @@ class RecordsAgent:
         if not rx:
             return {"events": 0, "chunks": 0}
         meds = repo.list_medicines(self.conn, user_id, prescription_id=prescription_id)
+        self._clear_index(user_id, "prescriptions", prescription_id, [("medicines", m["id"]) for m in meds])
         when = rx["prescription_date"] or date.today().isoformat()
         names = ", ".join(m["name"] for m in meds) or "no medicines"
         doctor = rx["doctor_name"] or "Doctor not written"
@@ -147,6 +159,7 @@ class RecordsAgent:
         if not rep:
             return {"events": 0, "chunks": 0}
         results = repo.list_lab_results(self.conn, user_id, lab_report_id)
+        self._clear_index(user_id, "lab_reports", lab_report_id, [("lab_results", r["id"]) for r in results])
         when = rep["sample_date"] or date.today().isoformat()
         outside = [r["test_name"] for r in results if r["status"] in ("above_range", "below_range")]
         summary = f"{len(results)} test(s): " + ", ".join(r["test_name"] for r in results[:8])
@@ -168,6 +181,8 @@ class RecordsAgent:
     def save_lab_report(self, user_id: int, document_id: int | None, verified: VerifiedLabReport) -> int:
         from medifact.agents.lab_agent import LabAgent
 
+        if document_id and (existing := repo.find_lab_report_by_document(self.conn, user_id, document_id)):
+            return existing["id"]
         rid = LabAgent(self.conn).save_report(user_id, document_id, verified)
         if document_id:
             repo.set_document_status(self.conn, user_id, document_id, "verified", "lab_report")

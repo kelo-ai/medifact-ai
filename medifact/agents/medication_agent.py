@@ -41,11 +41,16 @@ class MedicationAgent:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
 
-    def schedule_medicine(self, user_id: int, medicine_id: int, start: date, today: date | None = None) -> dict:
+    def schedule_medicine(self, user_id: int, medicine_id: int, start: date, today: date | None = None,
+                          backfill: bool = False) -> dict:
+        """Create schedules + dose events. Doses before today are only created when ``backfill`` (demo history);
+        a course that started in the past keeps its original end date. Idempotent per medicine."""
         today = today or date.today()
         med = repo.get_medicine(self.conn, user_id, medicine_id)
         if not med:
             return {"events": 0, "reason": "not found"}
+        if repo.list_schedules(self.conn, user_id, medicine_id):
+            return {"events": 0, "reason": "already scheduled"}
         freq = parse_frequency(med["frequency_raw"])
         if not freq.known or freq.as_needed:
             return {"events": 0, "reason": "as needed" if freq.as_needed else "frequency unclear"}
@@ -55,19 +60,21 @@ class MedicationAgent:
         for s in slots:
             sid = repo.add_schedule(self.conn, user_id, medicine_id, s.slot, s.time_of_day, start.isoformat(),
                                     end.isoformat() if end else None)
+            gen_start = start if backfill else max(start, today)
             gen_end = end or max(start, today) + timedelta(days=scheduler.ROLLING_DAYS - 1)
-            times = scheduler.dose_times(start, gen_end, s.time_of_day)
+            times = scheduler.dose_times(gen_start, gen_end, s.time_of_day) if gen_start <= gen_end else []
             total += repo.add_dose_events(self.conn, user_id, [(medicine_id, sid, t) for t in times])
         return {"events": total, "slots": [s.slot for s in slots], "rolling": end is None}
 
     def schedule_prescription(self, user_id: int, prescription_id: int, start: date,
-                              today: date | None = None) -> dict:
+                              today: date | None = None, backfill: bool = False) -> dict:
         meds = repo.list_medicines(self.conn, user_id, prescription_id=prescription_id)
         summary = {"scheduled": [], "not_scheduled": [], "events": 0}
         for m in meds:
-            res = self.schedule_medicine(user_id, m["id"], start, today)
+            res = self.schedule_medicine(user_id, m["id"], start, today, backfill)
             summary["events"] += res["events"]
-            (summary["scheduled"] if res["events"] else summary["not_scheduled"]).append(m["name"])
+            scheduled = res["events"] or res.get("reason") == "already scheduled" or res.get("slots")
+            (summary["scheduled"] if scheduled else summary["not_scheduled"]).append(m["name"])
         return summary
 
     def extend_rolling(self, user_id: int, today: date | None = None) -> int:

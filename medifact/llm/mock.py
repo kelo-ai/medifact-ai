@@ -14,8 +14,7 @@ from medifact.llm.client import BaseLLM
 from medifact.services import heuristic_parser as hp
 
 URDU_RE = re.compile(r"[\u0600-\u06FF]")
-NOT_FOUND_EN = "I couldn't find this in your saved records. Please ask your doctor or pharmacist."
-NOT_FOUND_UR = "مجھے یہ معلومات آپ کے محفوظ ریکارڈ میں نہیں ملی۔ براہ کرم اپنے ڈاکٹر یا فارماسسٹ سے پوچھیں۔"
+from medifact.agents.safety_agent import NOT_FOUND_EN, NOT_FOUND_UR  # noqa: E402  single source of truth
 
 TEST_EXPLANATIONS = {
     "hba1c": "HbA1c measures your average blood sugar level over roughly the past 2 to 3 months.",
@@ -59,6 +58,13 @@ MED_WORDS = {"medicine", "medicines", "medication", "medications", "taking", "ta
 LAB_WORDS = {"lab", "labs", "test", "tests", "report", "reports", "result", "results", "value", "level", "hba1c",
              "glucose", "cholesterol", "hemoglobin", "creatinine", "range"}
 PROFILE_WORDS = {"allergy", "allergies", "allergic", "blood", "group", "age", "profile", "emergency", "contact"}
+BROAD_WORDS = {"medicine", "medicines", "medication", "medications", "taking", "tablet", "tablets", "dawai", "dawa",
+               "dawaiyan", "pills", "prescription", "prescribed", "dose", "doses", "leni", "lena", "lab", "labs", "test",
+               "tests", "report", "reports", "result", "results", "value", "level", "range", "blood", "pressure",
+               "sugar", "profile", "on"}
+GENERIC_WORDS = {"last", "latest", "recent", "when", "value", "values", "taking", "take", "much", "many", "often",
+                 "time", "times", "today", "date", "was", "were", "any", "which", "outside", "inside", "printed",
+                 "help", "need", "know", "list", "summary", "current", "currently", "kon", "si", "hain"}
 URDU_MED = ["دوا", "دوائی", "دوائیں"]
 URDU_LAB = ["ٹیسٹ", "رپورٹ"]
 
@@ -159,6 +165,12 @@ class MockLLM(BaseLLM):
         ctx_lines = [ln.strip() for ln in (ctx_match.group(1) if ctx_match else "").splitlines()
                      if re.match(r"^\[[A-Z]+(-\d+)?\]", ln.strip())]
         q_toks = _tokens(question)
+        generic = MED_WORDS | LAB_WORDS | PROFILE_WORDS | GENERIC_WORDS
+        specific_q = {t for t in q_toks if t not in generic}
+        all_ctx = set().union(*(_tokens(ln) for ln in ctx_lines)) if ctx_lines else set()
+        if specific_q and not (specific_q & all_ctx) and not any(w in question for w in URDU_MED + URDU_LAB):
+            # the question is about something specific (e.g. "MRI") that no saved record mentions
+            return {"answer": NOT_FOUND_UR if urdu else NOT_FOUND_EN, "citations": []}
         want_meds = bool(q_toks & MED_WORDS) or any(w in question for w in URDU_MED)
         want_labs = bool(q_toks & LAB_WORDS) or any(w in question for w in URDU_LAB)
         chosen: list[str] = []
@@ -168,10 +180,16 @@ class MockLLM(BaseLLM):
             if (want_meds and cid.startswith("RX") and "medicine" in ln.lower()) or \
                (want_labs and cid.startswith("LAB")) or (q_toks & line_toks - {"mg", "tablet", "report", "test"}):
                 chosen.append(ln)
-        # when the question names a specific thing, keep only lines that mention it
-        specific = {t for t in q_toks if any(t in _tokens(ln) for ln in chosen)} - MED_WORDS - LAB_WORDS - PROFILE_WORDS
-        if specific:
-            chosen = [ln for ln in chosen if specific & _tokens(ln)] or chosen
+        # when the question names a specific thing (e.g. "hba1c", "glucophage"), keep only lines that mention it
+        narrow = q_toks - BROAD_WORDS - GENERIC_WORDS
+        if narrow:
+            chosen = [ln for ln in chosen if narrow & _tokens(ln)] or chosen
+        if {"outside", "abnormal", "high", "low"} & q_toks:
+            chosen = [ln for ln in chosen if "above the printed range" in ln or "below the printed range" in ln] or chosen
+        # newest first for lab results (lines carry ISO dates)
+        dated = [(re.search(r"\d{4}-\d{2}-\d{2}", ln), ln) for ln in chosen]
+        if chosen and all(ln[1:4] == "LAB" for ln in chosen):
+            chosen = [ln for _, ln in sorted(dated, key=lambda x: x[0].group(0) if x[0] else "", reverse=True)]
         if not chosen:
             return {"answer": NOT_FOUND_UR if urdu else NOT_FOUND_EN, "citations": []}
         chosen = chosen[:8]
@@ -180,7 +198,8 @@ class MockLLM(BaseLLM):
         for ln in chosen:
             cid = ln[1:ln.index("]")]
             cites.append(cid)
-            bullets.append(f"- {ln[ln.index(']') + 1:].strip()} [{cid}]")
+            body = re.sub(r"^(Medicine|Lab test result):\s*", "", ln[ln.index("]") + 1:].strip())
+            bullets.append(f"- {body} [{cid}]")
         head = "آپ کے محفوظ ریکارڈ کے مطابق:" if urdu else "Here is what your saved records show:"
         tail = ("کسی بھی تبدیلی کے لیے اپنے ڈاکٹر سے مشورہ کریں۔" if urdu
                 else "Please confirm any questions with your doctor or pharmacist.")

@@ -34,9 +34,14 @@ def _slots(*names: str) -> list[tuple[str, str | None]]:
     return [(n, None) for n in names]
 
 
-_NUM = r"(?:\d+(?:\.\d+)?|½|1/2|¼|1/4|¾|3/4)"
-_PLUS4 = re.compile(rf"(?<![\d/])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})(?![\d/])")
-_PLUS3 = re.compile(rf"(?<![\d/])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})(?![\d/])")
+# A slot count is a single small digit (or a fraction) — never part of a longer number, so dates such as
+# "02-03-2025" can't be mistaken for "1+1+1".
+_NUM = r"(?:[0-4](?:\.5)?|½|1/2|¼|1/4|¾|3/4)"
+_PLUS4 = re.compile(rf"(?<![\d/.\-+])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})(?![\d/.\-+])")
+_PLUS3 = re.compile(rf"(?<![\d/.\-+])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})(?![\d/.\-+])")
+# Non-daily schedules (weekly, monthly, alternate days…) are never turned into daily reminders.
+_NON_DAILY = re.compile(r"(week|weekly|wk\b|month|monthly|fortnight|alternate|every other|every \d+ (days|hours)|"
+                        r"\bq\d+h\b|\bstat\b|hafta|haftay|mahina|din chhor|ہفت|مہین|ماہ)", re.IGNORECASE)
 
 
 def _nonzero(tok: str) -> bool:
@@ -44,7 +49,7 @@ def _nonzero(tok: str) -> bool:
 
 
 def _w(pattern: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![a-z]){pattern}(?![a-z])", re.IGNORECASE)
+    return re.compile(rf"(?<![a-z0-9])(?:{pattern})(?![a-z])", re.IGNORECASE)
 
 
 _AS_NEEDED = [_w(r"s\.?o\.?s\.?"), _w(r"p\.?r\.?n\.?"), _w(r"when needed"), _w(r"as needed"), _w(r"if needed"),
@@ -74,6 +79,9 @@ def parse_frequency(raw: str | None) -> FrequencyResult:
     if not raw or not raw.strip():
         return FrequencyResult(False, label="Frequency not written")
     text = raw.strip()
+
+    if _NON_DAILY.search(text):
+        return FrequencyResult(False, label="Not a daily schedule — needs clarification from your doctor")
 
     for pat in _AS_NEEDED:
         if pat.search(text):
@@ -135,6 +143,8 @@ def parse_duration(raw: str | None) -> int | None:
     if not raw or not raw.strip():
         return None
     text = raw.strip()
+    if re.search(r"\d+\s*(-|–|to)\s*\d+\s*(day|days|week|weeks|month|months|din)", text, re.IGNORECASE):
+        return None  # a range ("5-7 days") is unclear — never pick one end
     m = _DUR_FRAC.search(text)
     if m:
         n, base = int(m.group(1)), m.group(2)

@@ -79,8 +79,13 @@ class UploadState(TypedDict, total=False):
 def build_upload_graph():
     def classify(s: dict) -> dict:
         records = RecordsAgent(s["conn"])
-        doc_id = records.intake(s["user_id"], s["file_bytes"], s.get("filename", "upload"), s["mime"],
-                                s.get("expected_type") or "other", s.get("allow_duplicate", False))
+        if s.get("document_id"):  # re-processing an upload that is already stored (pending verification)
+            doc_id = s["document_id"]
+            if not repo.get_document(s["conn"], s["user_id"], doc_id):
+                raise ValueError("document not found")
+        else:
+            doc_id = records.intake(s["user_id"], s["file_bytes"], s.get("filename", "upload"), s["mime"],
+                                    s.get("expected_type") or "other", s.get("allow_duplicate", False))
         read = read_document(s["file_bytes"], s["mime"])
         doc_type, conf, method = records.classify(read.text)
         if read.tesseract_missing and not read.text:
@@ -288,10 +293,13 @@ def _graph(name: str):
 
 
 def run_upload(conn: sqlite3.Connection, user_id: int, file_bytes: bytes, mime: str, filename: str,
-               expected_type: str | None = None, allow_duplicate: bool = False) -> dict:
-    return _graph("upload").invoke({"conn": conn, "user_id": user_id, "file_bytes": file_bytes, "mime": mime,
-                                    "filename": filename, "expected_type": expected_type,
-                                    "allow_duplicate": allow_duplicate, "trace": [], "error": None})
+               expected_type: str | None = None, allow_duplicate: bool = False,
+               document_id: int | None = None) -> dict:
+    state = {"conn": conn, "user_id": user_id, "file_bytes": file_bytes, "mime": mime, "filename": filename,
+             "expected_type": expected_type, "allow_duplicate": allow_duplicate, "trace": [], "error": None}
+    if document_id:
+        state["document_id"] = document_id
+    return _graph("upload").invoke(state)
 
 
 def run_verification(conn: sqlite3.Connection, user_id: int, doc_type: str, verified: Any,

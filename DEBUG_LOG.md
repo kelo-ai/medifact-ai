@@ -2,3 +2,108 @@
 
 Template: **Date / Symptom / Root cause / Fix / Test added**
 
+### 2026-12-18 — venv creation fails on Python 3.14
+- Symptom: `python3 -m venv .venv` exited 1 at the `ensurepip` step.
+- Root cause: the system Python ships without a working `ensurepip`.
+- Fix: `python3 -m venv --without-pip .venv` + bootstrap pip with `get-pip.py` (dev machine only; documented).
+- Test added: n/a (environment).
+
+### 2026-12-18 — eng+urd OCR turns Latin digits into Urdu glyphs
+- Symptom: `3. Syp. Gaviscon 10 ml TDS` OCR'd as `30۰+ 60 7 10 ml TDS`; Gaviscon disappeared from the extraction.
+- Root cause: the Urdu model competes on Latin text in a mostly-English prescription.
+- Fix: `tesseract_ocr.score()` penalises stray Urdu glyphs in mostly-Latin text; when penalised, eng-only passes are also run and compared.
+- Test added: `test_ocr_pipeline.py::test_ocr_reads_known_medicine_names` (rx2 must read Gaviscon), `test_prescription_agent.py::test_image_extraction_missing_duration_stays_null`.
+
+### 2026-12-18 — Preprocessed image misreads `1+0+1`
+- Symptom: `1+0+1` read as `440+1` and `1+0+0` as `14+0+0` on the processed (binarised) image.
+- Root cause: adaptive thresholding thickens thin strokes on clean images; only the processed variant was OCR'd when it scored ≥ 80.
+- Fix: always OCR **both** raw and processed (as the spec requires) and keep the best score.
+- Test added: `test_ocr_reads_known_medicine_names`, `test_end_to_end.py::test_core_journey`.
+
+### 2026-12-18 — Synthetic prescription text clipped at the right edge
+- Symptom: `x 30 days` read as `x 30 da`, so the duration was missing.
+- Root cause: the 1240 px page was too narrow for 40 px text plus jitter.
+- Fix: page widened to 1480 px; noise σ 9 → 6, blur 0.6 → 0.4 (still exercises preprocessing).
+- Test added: `test_prescription_agent.py` OCR tests.
+
+### 2026-12-18 — `SYP:` / `SyP-` form prefixes not recognised
+- Symptom: Gaviscon line skipped by the rule-based parser.
+- Root cause: the form regex only allowed an optional `.` after the abbreviation.
+- Fix: accept `. : , -` separators; durations may start with `x`, `×` or `*`.
+- Test added: `test_frequency_parser.py::test_duration[* 5 days]`, OCR extraction tests.
+
+### 2026-12-18 — Lab address line parsed as a test
+- Symptom: `Jinnah Avenue, Islamabad Tel 051-9999999` became a test with value 05.
+- Root cause: the lab-row regex accepts any `name number ... range` line.
+- Fix: skip lines containing address/phone words (`tel`, `ph`, `avenue`, `road`, …).
+- Test added: `test_lab_agent.py::test_extraction_from_demo_pdf` asserts no Avenue/Tel rows.
+
+### 2026-12-18 — Urdu headings in the PDF render as missing glyphs
+- Symptom: reshaped Urdu text needs Arabic presentation-form glyphs (U+FB50–FEFF).
+- Root cause: ReportLab does no OpenType shaping, and Noto Nastaliq Urdu has no presentation-form glyphs (21 missing).
+- Fix: register Noto Naskh Arabic (0 missing) for PDF Urdu; the web UI keeps Nastaliq.
+- Test added: `test_pdf_summary.py::test_pdf_with_urdu_headings_and_section_filter` (font embedded).
+
+### 2026-12-18 — MockLLM answered questions about records that don't exist
+- Symptom: "What was my last MRI scan result?" returned lab values with citations.
+- Root cause: the mock matched the broad word "result" to every lab chunk.
+- Fix: if the question has specific terms that appear in no retrieved record, return the not-found message; narrow answers to lines that mention the specific terms.
+- Test added: `test_assistant_agent.py::test_not_in_records`.
+
+### 2026-12-18 — AppTest could not find app.py
+- Symptom: `FileNotFoundError: tests/app.py`.
+- Root cause: `AppTest.from_file` resolves relative paths against the calling test file.
+- Fix: pass an absolute path.
+- Test added: `tests/test_ui_smoke.py`.
+
+## Findings from the safety-auditor and code-reviewer subagents (2026-12-18)
+All covered by `tests/test_review_regressions.py`.
+
+### Weekly / non-daily frequencies scheduled as daily (safety rule 4)
+- Symptom: `once a week` → daily reminders; `twice weekly` → 2×/day; `02-03-2025` / `2-3-1 weeks` → TDS; `13 times daily` → 3×/day.
+- Root cause: `once`/`twice` matched anywhere; `_w()` wrapped alternations without a group, so the lookarounds only applied to the first and last alternatives; slot-count tokens accepted multi-digit numbers.
+- Fix: any week/month/alternate/every-N wording → `known=False` (needs clarification); `_w()` groups the pattern; a slot count is a single small digit, not adjacent to other digits or separators.
+- Test added: `test_non_daily_or_garbled_frequencies_are_not_scheduled`.
+
+### Duration ranges silently resolved
+- Symptom: `5-7 days` → 7 days.  Fix: a written range → `None` (needs clarification).  Test: `test_duration_ranges_are_unclear`.
+
+### Banned-advice negation exemption too broad (safety rule 10)
+- Symptom: "Don't worry, you should take an extra tablet." passed, because any negation anywhere in the sentence exempted the whole sentence.
+- Fix: a banned match is exempt only when a negation/refusal comes before it **in the same clause** (no comma, semicolon or "but" in between). Many more patterns added: diagnosis ("you are diabetic", "indicates diabetes"), stop/discontinue, skip dose, double up, "as soon as you remember", "consider taking", supplements, invented "normal range", plus Urdu and Roman Urdu.
+- Test added: `test_banned_output_bypasses_now_caught`, `test_safe_text_not_flagged`.
+
+### Dose-change and emergency phrasings missed (rules 3, 7)
+- Fix: added missed-dose, "take N tablets", cut/split, brand/generic, Roman Urdu (`chhor doon`, `band kar`, `do goli`, `barha doon`) and Urdu request patterns. Added emergency patterns: "can't breath", "chest hurts/tight", "took 20 pills", poison/zehar, collapsed, anaphylaxis, throat swelling, face drooping, `sans`, `khudkhushi`, `marna hai`, `dora`, `mirgi`, `سینہ … درد`, `زہر`.
+- Test added: `test_dose_change_requests_blocked`, `test_emergency_phrasings_detected`.
+
+### Grounding check skipped for any answer containing "couldn't find"; invalid citations only warned
+- Fix: only the bare not-found message (small wording tolerance, no digits) is exempt; any citation to a record that wasn't retrieved → block. Verifier unavailable → warn (was pass).
+- Test added: `test_not_found_with_extra_claims_is_not_exempt`, `test_invalid_citation_blocks`, `test_verifier_unavailable_warns`.
+
+### Urdu lab translations displayed without the Safety Agent
+- Fix: the translation is checked (`forbid_conditions=True`) before it's shown or cached, and dropped on block. English explanations are also rejected if they name a condition.
+- Test added: `test_unsafe_urdu_translation_not_shown_or_cached`, `test_lab_explanation_naming_a_condition_is_replaced`.
+
+### Stopped medicines kept producing "missed" doses
+- Symptom: deactivating a medicine left future pending doses, which were auto-marked missed (0% adherence). The demo's Augmentin hit this.
+- Fix: deactivation deletes pending doses; auto-missed only applies to active medicines; the demo seeder deactivates after recording history.
+- Test added: `test_stopped_medicine_not_auto_missed`.
+
+### Past start date created instantly-missed doses
+- Fix: dose events start at max(start, today) (the course keeps its original end date). Only the demo seeder backfills history (`backfill=True`).
+- Test added: `test_past_start_date_creates_no_past_doses`.
+
+### Verification graph not idempotent
+- Symptom: if indexing or scheduling failed after save, pressing Save again duplicated the prescription and medicines; scheduling twice duplicated schedules.
+- Fix: save reuses an existing record for the same document; indexing clears its own previous timeline/chunks first; scheduling skips medicines that already have schedules.
+- Test added: `test_verification_retry_does_not_duplicate`, `test_scheduling_is_idempotent`.
+
+### One SQLite connection shared by every Streamlit session
+- Root cause: process-wide connection; one session's commit could commit another session's half-finished write.
+- Fix: one connection per thread (Streamlit runs each session in its own script thread) and `busy_timeout`.
+- Test added: `test_each_thread_gets_its_own_connection`.
+
+### Login timing revealed whether an email is registered
+- Fix: bcrypt runs against a dummy hash for unknown emails. (The lockout message still implies the account exists; accepted for usability.)
+- Test added: `test_login_unknown_email_still_runs_bcrypt`.

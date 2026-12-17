@@ -1,7 +1,8 @@
-"""SQLite connection helpers."""
+"""SQLite connection helpers: one connection per thread (Streamlit runs each session in its own thread)."""
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 from medifact.config import get_settings
@@ -14,28 +15,41 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
     return conn
 
 
-_conn: sqlite3.Connection | None = None
-_conn_path: Path | None = None
+_local = threading.local()
+_all: list[sqlite3.Connection] = []
+_lock = threading.Lock()
+_migrated: set[str] = set()
 
 
 def get_conn() -> sqlite3.Connection:
-    """Process-wide connection, migrated on first use."""
-    global _conn, _conn_path
+    """Connection for the current thread, so concurrent sessions never share a transaction."""
     path = get_settings().db_path
-    if _conn is None or _conn_path != path:
-        from medifact.db.migrations import migrate
+    conn = getattr(_local, "conn", None)
+    if conn is None or getattr(_local, "path", None) != path:
+        conn = connect(path)
+        _local.conn, _local.path = conn, path
+        with _lock:
+            _all.append(conn)
+            if str(path) not in _migrated:
+                from medifact.db.migrations import migrate
 
-        _conn = connect(path)
-        _conn_path = path
-        migrate(_conn)
-    return _conn
+                migrate(conn)
+                _migrated.add(str(path))
+    return conn
 
 
 def reset_conn() -> None:
-    global _conn, _conn_path
-    if _conn is not None:
-        _conn.close()
-    _conn, _conn_path = None, None
+    with _lock:
+        for c in _all:
+            try:
+                c.close()
+            except Exception:
+                pass
+        _all.clear()
+        _migrated.clear()
+    _local.conn = None
+    _local.path = None

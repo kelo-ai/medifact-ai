@@ -17,19 +17,48 @@ and a printable Doctor Consultation Summary. It organises records — it never d
 9. Doctor Consultation Summary PDF
 
 ## Phase checklist
-- [ ] Phase 0 — Foundation
-- [ ] Phase 1 — Database, config, auth, security
-- [ ] Phase 2 — LLM client + MockLLM + Safety Agent core
-- [ ] Phase 3 — OCR + Prescription Agent + verification UI
-- [ ] Phase 4 — Records Agent + Medication Agent + reminders + adherence
-- [ ] Phase 5 — Lab Reports + Laboratory Agent
-- [ ] Phase 6 — Health Timeline + AI Assistant
-- [ ] Phase 7 — Doctor Summary PDF + i18n completion
-- [ ] Phase 8 — Synthetic data, polish, end-to-end, GitHub-ready
+- [x] Phase 0 — Foundation
+- [x] Phase 1 — Database, config, auth, security
+- [x] Phase 2 — LLM client + MockLLM + Safety Agent core
+- [x] Phase 3 — OCR + Prescription Agent + verification UI
+- [x] Phase 4 — Records Agent + Medication Agent + reminders + adherence
+- [x] Phase 5 — Lab Reports + Laboratory Agent
+- [x] Phase 6 — Health Timeline + AI Assistant
+- [x] Phase 7 — Doctor Summary PDF + i18n completion
+- [x] Phase 8 — Synthetic data, polish, end-to-end, GitHub-ready
 
 ## Progress log
+- **Phases 0–3** (commit `Phases 0-3 backend…`): skills, subagents, CLAUDE.md; schema, migrations, user-scoped repositories;
+  bcrypt auth + lockout; Fernet for files, `_enc` columns and retrieval chunks; LLMClient + MockLLM; Safety Agent;
+  OpenCV/Tesseract/PyMuPDF pipeline; Prescription Agent; LangGraph upload/verification graphs; synthetic files.
+  OCR tests run for real against Tesseract 5.5 (eng+urd): **0 skipped**.
+- **Phases 4–8**: Medication Agent (schedules, rolling 7 days, auto-missed, adherence, ICS), Records indexing, Lab Agent
+  (printed-range status, explanations EN/UR, trends), retrieval (SQL + BM25), Assistant graph, Doctor Summary PDF,
+  full bilingual UI (8 pages + login), demo seeding, README, end-to-end test, Streamlit AppTest for every page.
+- **Review pass**: the `safety-auditor` and `code-reviewer` subagents ran once over the whole codebase (rather than once
+  per phase, to save cost). Every finding is fixed and covered by `tests/test_review_regressions.py`; see DEBUG_LOG.md.
+- **Final**: `pytest -q` → 271 passed, 0 skipped; the headless `streamlit run` smoke test starts with no traceback.
 
 ## Assumptions & Decisions
+- Phases were built backend-first and then UI-first rather than strictly one at a time, and committed at two
+  checkpoints (backend, then UI + review fixes) instead of once per phase. Every phase's acceptance tests exist and pass.
+- **Duration missing** (§5.3 vs §2.5): reminders roll 7 days ahead, and the medicine is still flagged "Duration not
+  specified — confirm with your doctor". **Frequency missing/unclear or non-daily**: no reminders at all.
+- `OD` maps to the morning slot, as the §5.1 table says; the patient can change slot times in their profile.
+- A start date in the past keeps the original end date but creates no past doses (they would be instantly "missed").
+- Upload pages route by the page the user chose; if the classifier disagrees, a warning is shown.
+- MockLLM answers extraction prompts with the deterministic rule-based parser (`services/heuristic_parser.py`), which
+  is also the fallback when Groq is unreachable. Its simulated vision model reads text embedded in the synthetic PNGs
+  (tEXt chunk). Real OCR and Groq never use that text.
+- PDF Urdu headings use **Noto Naskh Arabic**, because ReportLab can't shape Nastaliq and Nastaliq lacks Arabic
+  presentation forms. The web UI uses Noto Nastaliq Urdu. Both fonts are bundled from the system Noto packages (OFL).
+- Retrieval chunks are encrypted at rest too (not required by the spec, but they contain diagnoses as written).
+- Safety is deliberately conservative: an answer quoting a prescription line that contains words like "supplement"
+  or "stop" may be blocked. False refusals are preferred to unsafe advice.
+- The lockout message implies that an account exists. Accepted for usability; login timing is equalised.
+- Streamlit telemetry is disabled (`gatherUsageStats = false`).
+- Screenshots weren't captured automatically (Firefox was already open on the build machine); `docs/screenshots/`
+  is ready for manual captures.
 - Dev machine for this build is Linux with Python 3.14 (spec targets 3.11+); all paths use `pathlib`.
 - Tesseract 5.5.0 (eng + urd) is installed system-wide on the build machine; `.env` sets `TESSERACT_CMD=tesseract`.
   OCR tests run for real here. On machines without Tesseract they skip with a clear reason, and the app shows an

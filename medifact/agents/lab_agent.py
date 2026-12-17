@@ -128,7 +128,8 @@ class LabAgent:
             what = out.what_it_measures.strip() or GENERIC_EXPLANATION
         except Exception:
             pass
-        decision = SafetyAgent(self.conn, use_llm_verifier=False).check_text(what, user_id, "lab_explanation")
+        decision = SafetyAgent(self.conn, use_llm_verifier=False).check_text(what, user_id, "lab_explanation",
+                                                                             forbid_conditions=True)
         if decision.status == "block":
             what = GENERIC_EXPLANATION
         return f"{what} {STATUS_SENTENCES[status]}"
@@ -149,7 +150,12 @@ class LabAgent:
             return result["explanation_ur"]
         if not result.get("explanation_en") or self.conn is None:
             return None
+        from medifact.agents.safety_agent import SafetyAgent
+
         ur = self.translate_ur(result["explanation_en"])
+        if ur and SafetyAgent(self.conn, use_llm_verifier=False).check_text(
+                ur, user_id, "lab_explanation_ur", forbid_conditions=True).status == "block":
+            ur = None  # never show (or cache) an unsafe translation
         if ur:
             repo.set_lab_explanation_ur(self.conn, user_id, result["id"], ur)
         return ur

@@ -87,9 +87,11 @@ def test_save_requires_verification_checkbox():
 
 
 def test_verification_graph_saves_and_schedules(conn, user_id):
-    v = VerifiedPrescription(doctor_name="Dr. A", prescription_date="2026-01-01",
+    from datetime import date
+
+    v = VerifiedPrescription(doctor_name="Dr. A", prescription_date=date.today().isoformat(),
                              medicines=[VerifiedMedicine(name="Lipitor", strength="10 mg", frequency="0+0+1",
                                                          duration="x 3 months")])
-    state = run_verification(conn, user_id, "prescription", v, start_date="2026-01-01")
+    state = run_verification(conn, user_id, "prescription", v, start_date=date.today().isoformat())
     assert [t["agent"] for t in state["trace"]] == ["Records Agent", "Records Agent", "Medication Agent"]
     assert state["schedule"]["events"] == 90

@@ -225,7 +225,18 @@ def get_medicine(conn: sqlite3.Connection, user_id: int, medicine_id: int) -> di
 
 def set_medicine_active(conn: sqlite3.Connection, user_id: int, medicine_id: int, active: bool) -> None:
     conn.execute("UPDATE medicines SET is_active = ? WHERE user_id = ? AND id = ?", (int(active), user_id, medicine_id))
+    if not active:  # a stopped medicine must not keep producing (missed) doses
+        conn.execute("DELETE FROM dose_events WHERE user_id = ? AND medicine_id = ? AND status = 'pending'",
+                     (user_id, medicine_id))
     conn.commit()
+
+
+def find_prescription_by_document(conn: sqlite3.Connection, user_id: int, document_id: int) -> dict | None:
+    return _one(conn.execute("SELECT id FROM prescriptions WHERE user_id = ? AND document_id = ?", (user_id, document_id)))
+
+
+def find_lab_report_by_document(conn: sqlite3.Connection, user_id: int, document_id: int) -> dict | None:
+    return _one(conn.execute("SELECT id FROM lab_reports WHERE user_id = ? AND document_id = ?", (user_id, document_id)))
 
 
 # --------------------------------------------------------------------------- schedules & doses
@@ -259,7 +270,7 @@ def add_dose_events(conn: sqlite3.Connection, user_id: int, events: Iterable[tup
 def list_doses(conn: sqlite3.Connection, user_id: int, start: str, end: str, medicine_id: int | None = None) -> list[dict]:
     sql = ("SELECT d.*, m.name, m.strength, m.dose, m.timing, m.form, s.slot FROM dose_events d "
            "JOIN medicines m ON m.id = d.medicine_id AND m.user_id = d.user_id "
-           "LEFT JOIN medication_schedules s ON s.id = d.schedule_id "
+           "LEFT JOIN medication_schedules s ON s.id = d.schedule_id AND s.user_id = d.user_id "
            "WHERE d.user_id = ? AND d.scheduled_at >= ? AND d.scheduled_at < ?")
     params: list[Any] = [user_id, start, end]
     if medicine_id is not None:
@@ -277,7 +288,8 @@ def update_dose_status(conn: sqlite3.Connection, user_id: int, dose_id: int, sta
 def mark_pending_before_as_missed(conn: sqlite3.Connection, user_id: int, cutoff: str) -> int:
     cur = conn.execute(
         "UPDATE dose_events SET status = 'missed', actioned_at = ?, note = 'auto: not marked within 3 hours' "
-        "WHERE user_id = ? AND status = 'pending' AND scheduled_at <= ?", (now_iso(), user_id, cutoff))
+        "WHERE user_id = ? AND status = 'pending' AND scheduled_at <= ? AND medicine_id IN "
+        "(SELECT id FROM medicines WHERE user_id = ? AND is_active = 1)", (now_iso(), user_id, cutoff, user_id))
     conn.commit()
     return cur.rowcount
 
@@ -358,6 +370,11 @@ def list_timeline(conn: sqlite3.Connection, user_id: int, event_types: list[str]
     sql += " ORDER BY event_date DESC, id DESC LIMIT ?"
     params.append(limit)
     return _rows(conn.execute(sql, params))
+
+
+def delete_timeline_for(conn: sqlite3.Connection, user_id: int, ref_table: str, ref_id: int) -> None:
+    conn.execute("DELETE FROM timeline_events WHERE user_id = ? AND ref_table = ? AND ref_id = ?", (user_id, ref_table, ref_id))
+    conn.commit()
 
 
 def add_chunk(conn: sqlite3.Connection, user_id: int, ref_table: str, ref_id: int, citation_id: str, text: str) -> int:
