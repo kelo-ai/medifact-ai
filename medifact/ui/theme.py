@@ -21,7 +21,9 @@ def inject_css() -> None:
 
 def logo_svg(size: int = 32) -> str:
     svg = (ASSETS_DIR / "logo.svg").read_text(encoding="utf-8")
-    return svg.replace('width="40" height="40"', f'width="{size}" height="{size}"')
+    svg = svg.replace('width="40" height="40"', f'width="{size}" height="{size}"')
+    # one line: a newline/blank line inside st.markdown HTML ends the HTML block and shows the rest as code
+    return " ".join(line.strip() for line in svg.splitlines() if line.strip())
 
 
 def demo_banner() -> None:

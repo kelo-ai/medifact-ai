@@ -64,3 +64,29 @@ def test_urdu_language_renders(demo_uid):
     at.run()
     assert not at.exception
     assert any("ڈیش" in m.value or "صبح" in m.value or "بخیر" in m.value or "سلام" in m.value for m in at.markdown)
+
+
+def _html_shown_as_code(at) -> list[str]:
+    """Render every markdown element with CommonMark (as Streamlit's frontend does) and report any HTML that
+    would be displayed as literal text inside a code block."""
+    from markdown_it import MarkdownIt
+
+    parser = MarkdownIt("commonmark", {"html": True})
+    bad = []
+    for m in at.markdown:
+        rendered = parser.render(m.value)
+        if "<pre><code>" in rendered and "&lt;div" in rendered:
+            bad.append(m.value[:120])
+    return bad
+
+
+def test_login_page_html_renders_as_html(conn):
+    at = _app().run()
+    assert not _html_shown_as_code(at)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_page_html_renders_as_html(demo_uid, page):
+    at = _app(demo_uid).run()
+    at.switch_page(page).run()
+    assert not _html_shown_as_code(at), page

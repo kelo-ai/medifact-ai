@@ -13,7 +13,7 @@ from medifact.db import repositories as repo  # noqa: E402
 from medifact.db.connection import get_conn  # noqa: E402
 from medifact.services import auth  # noqa: E402
 from medifact.services.i18n import t  # noqa: E402
-from medifact.ui.components import esc  # noqa: E402
+from medifact.ui.components import esc, html_block  # noqa: E402
 from medifact.ui.theme import demo_banner, inject_css, logo_svg, safe_page, sidebar  # noqa: E402
 
 st.set_page_config(page_title="MediFact AI", page_icon="🩺", layout="wide", initial_sidebar_state="expanded")
@@ -39,7 +39,7 @@ def login_page() -> None:
         st.warning(reason)
     left, right = st.columns([1.05, 1], gap="large")
     with left:
-        st.markdown(f"""
+        st.markdown(html_block(f"""
         <div class="mf-auth-left">
           {logo_svg(46)}
           <h1>MediFact AI</h1>
@@ -49,7 +49,7 @@ def login_page() -> None:
           <div class="vp"><div class="dot">💬</div><div>{esc(t('value_3'))}</div></div>
           <div class="safe">🛡️ Records are encrypted at rest. MediFact AI organizes your records — it does not
           diagnose or give medical advice.</div>
-        </div>""", unsafe_allow_html=True)
+        </div>"""), unsafe_allow_html=True)
     with right:
         st.markdown('<div style="height:24px"></div>', unsafe_allow_html=True)
         lang = st.radio("Language / زبان", ["en", "ur"], horizontal=True,

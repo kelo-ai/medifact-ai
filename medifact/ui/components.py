@@ -15,8 +15,14 @@ def esc(x: object) -> str:
     return html.escape("" if x is None else str(x))
 
 
+def html_block(raw_html: str) -> str:
+    """Make HTML safe for st.markdown: no indentation (4+ spaces = code block) and no blank lines
+    (a blank line ends the HTML block)."""
+    return "\n".join(line.strip() for line in raw_html.splitlines() if line.strip())
+
+
 def md(raw_html: str) -> None:
-    st.markdown(raw_html, unsafe_allow_html=True)
+    st.markdown(html_block(raw_html), unsafe_allow_html=True)
 
 
 def page_header(title: str, subtitle: str = "") -> None:

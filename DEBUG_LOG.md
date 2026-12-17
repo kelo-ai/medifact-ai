@@ -115,3 +115,9 @@ All covered by `tests/test_review_regressions.py`.
 - Root cause 3: the free tier allows 8,000 tokens/minute and ~100 requests/day per model; retries waited only 1 s + 2 s.
 - Fix: models → `openai/gpt-oss-120b` (reasoning), `openai/gpt-oss-20b` (fast), `qwen/qwen3.8-27b` (vision, `max_tokens` 900 under its 1,000 output-tokens/minute limit). Role-aware, chat-only fallback with notes in System status. `LLMConfigError` / `LLMRateLimited` with specific messages. Per-minute limits are waited out using Groq's reset headers (≤ 25 s). `reasoning_effort=low` for fast tasks. Greetings answered without any AI call. Bare not-found replies skip the LLM verifier. The prompt forbids assuming a dose that isn't written (the verifier had correctly blocked an invented Lipitor dose).
 - Test added: `test_retired_model_falls_back_to_chat_model`, `test_rate_limit_classification`, `test_rate_limited_message_is_specific`, `test_small_talk_answered_without_llm`, `test_not_found_reply_skips_llm_verifier`. Live-verified against Groq: assistant (EN/UR, citations, refusal, not-found), text extraction and vision extraction.
+
+### 2026-12-18 — Login page showed raw HTML
+- Symptom: the welcome panel on the login page was shown as literal `<div class="vp">…` text.
+- Root cause: `logo.svg` contains newlines, which left a blank line inside the HTML passed to `st.markdown`. In CommonMark a blank line ends an HTML block, and the indented lines after it became a code block. AppTest checks only caught exceptions, not how the HTML rendered.
+- Fix: `logo_svg()` returns one line; new `html_block()` strips indentation and blank lines; `md()` and the login panel use it.
+- Test added: `test_login_page_html_renders_as_html` and `test_page_html_renders_as_html[*]` render every markdown element with markdown-it (CommonMark) and fail if HTML would appear inside a code block.

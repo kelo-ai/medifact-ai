@@ -18,3 +18,6 @@ pandas>=2.2
 streamlit-option-menu>=0.3.12
 streamlit-autorefresh>=1.0.1
 pytest>=8.2
+
+# test-only: checks Streamlit HTML renders as HTML
+markdown-it-py>=3.0
