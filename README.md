@@ -142,6 +142,9 @@ streamlit run app.py
 | `GROQ_API_KEY` | Groq key. **Leave empty for demo mode**: MockLLM simulates AI responses and the UI shows a banner. |
 | `GROQ_MODEL_REASONING` / `_FAST` / `_VISION` | Defaults: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`. The Llama 3.x models named in the original brief have been retired by Groq. If a configured model isn't available, the app switches to an available chat model and says so under *System status*. |
 | `GROQ_VISION_MAX_TOKENS` | Output cap for vision calls (default 900; the free tier allows 1,000 output tokens/minute on the vision model). |
+| `GEMINI_API_KEY` | Optional **backup AI provider** (free key at aistudio.google.com/apikey). When Groq's quota runs out, or Groq is down or rejects a request, the same request goes to Gemini automatically. The provider that ran out is skipped for that kind of task (reasoning / fast / vision) until it recovers. *System status* shows which provider is answering. |
+| `GEMINI_MODEL_REASONING` / `_FAST` / `_VISION` | Defaults: `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-flash-latest`. If one is retired, the app picks an available Flash model and says so in *System status*. |
+| `LLM_PROVIDER_ORDER` | `groq,gemini` (default) or `gemini,groq`. Only providers with a key are used. With neither key, the app runs in demo mode. |
 | `TESSERACT_CMD` | Path to the Tesseract binary (`tesseract` on Linux). |
 | `MEDIFACT_ENCRYPTION_KEY` | Fernet key. **Generated and written to `.env` on first run if empty.** Keep it safe: without it, encrypted records can't be read. |
 | `MEDIFACT_DB_PATH`, `MEDIFACT_UPLOAD_DIR` | Runtime storage (`data/`, gitignored). |

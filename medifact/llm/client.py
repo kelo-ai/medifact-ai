@@ -1,4 +1,7 @@
-"""Single entry point for every LLM call (Groq, or MockLLM in demo mode / tests)."""
+"""Single entry point for every LLM call: a chain of providers (Groq, then Gemini) or MockLLM in demo mode/tests.
+
+If one provider hits its quota or fails, the next one answers; a provider that ran out of quota is skipped until it
+should have recovered (per-minute: the wait Groq/Gemini report; daily: an hour, then it is tried again)."""
 from __future__ import annotations
 
 import base64
@@ -30,17 +33,23 @@ class LLMConfigError(LLMUnavailable):
 
 
 class LLMRateLimited(LLMUnavailable):
-    """Groq usage limit hit. Per-minute limits clear quickly; daily request limits do not."""
+    """Usage limit hit. Per-minute limits clear quickly; daily request limits do not."""
 
     def __init__(self, msg: str, retry_in: float | None = None) -> None:
         super().__init__(msg)
         self.retry_in = retry_in
         if retry_in is not None:
-            self.user_message = (f"The free Groq plan's per-minute limit was reached. Please try again in about "
+            self.user_message = (f"The free AI plan's per-minute limit was reached. Please try again in about "
                                  f"{max(5, int(retry_in) + 1)} seconds.")
         else:
-            self.user_message = ("The Groq account has used its request quota for now (free plan). AI features will "
+            self.user_message = ("The AI accounts have used their request quota for now (free plan). AI features will "
                                  "work again when the quota resets — see 'System status' in the sidebar.")
+
+
+def role_of(model: str) -> str:
+    """Agents name Groq models; the name only says which job it is: reasoning, fast or vision."""
+    st = get_settings()
+    return "vision" if model == st.model_vision else "fast" if model == st.model_fast else "reasoning"
 
 
 RATE_LIMIT_BUDGET_S = 25.0  # how long one call may wait out per-minute limits (a spinner is showing)
@@ -155,11 +164,14 @@ class BaseLLM:
 class LLMClient(BaseLLM):
     """Groq-backed client with retries, model availability check and call logging."""
 
+    name = "Groq"
+
     def __init__(self, api_key: str) -> None:
         from groq import Groq
 
         self._client = Groq(api_key=api_key, timeout=TIMEOUT_S, max_retries=0)
         self.status_notes = []
+        self.rate_limit_budget_s = RATE_LIMIT_BUDGET_S  # lowered when another provider can take over
         self._available: list[str] | None = None
         self._resolved: dict[str, str] = {}
 
@@ -174,8 +186,19 @@ class LLMClient(BaseLLM):
         return self._available
 
     def _role(self, model: str) -> str:
+        return role_of(model)
+
+    def model_for(self, role: str) -> str:
         st = get_settings()
-        return "vision" if model == st.model_vision else "fast" if model == st.model_fast else "reasoning"
+        return {"reasoning": st.model_reasoning, "fast": st.model_fast, "vision": st.model_vision}[role]
+
+    def chat_role(self, role: str, messages: list[dict], json_mode: bool = False, temperature: float = 0.1,
+                  prompt_name: str = "unnamed") -> str:
+        return self.chat(messages, self.model_for(role), json_mode, temperature, prompt_name)
+
+    def vision_role(self, image_bytes: bytes, prompt: str, prompt_name: str = "vision", json_mode: bool = True,
+                    mime: str = "image/png") -> str:
+        return self.vision(image_bytes, prompt, self.model_for("vision"), prompt_name, json_mode, mime)
 
     def resolve(self, model: str) -> str:
         """Use the configured model if the key can see it; otherwise a chat-capable replacement (logged in
@@ -222,7 +245,7 @@ class LLMClient(BaseLLM):
             except RateLimitError as exc:
                 _log_call(prompt_name, model, None, int((time.perf_counter() - start) * 1000), "RateLimitError")
                 wait, daily = _rate_limit_wait(exc)
-                if daily or wait is None or waited + wait > RATE_LIMIT_BUDGET_S:
+                if daily or wait is None or waited + wait > self.rate_limit_budget_s:
                     note = (f"Groq rate limit on '{model}': {_short_reason(exc)}" if daily or wait is None else
                             f"Groq per-minute token limit on '{model}' — retry in ~{int(wait)} s")
                     if note not in self.status_notes:
@@ -265,6 +288,95 @@ class LLMClient(BaseLLM):
         return self._call(prompt_name, model, **kwargs)
 
 
+DAILY_COOLDOWN_S = 3600.0   # skip a provider whose daily quota ran out; try again after an hour
+CONFIG_COOLDOWN_S = 600.0   # bad key / model: try again after 10 minutes
+SWITCH_BUDGET_S = 3.0       # with a backup provider, switch instead of waiting out per-minute limits
+
+
+class FallbackLLM(BaseLLM):
+    """Tries each provider in order for the job's role. Quota and outage errors move on to the next provider."""
+
+    def __init__(self, providers: list[Any]) -> None:
+        if not providers:
+            raise ValueError("no providers")
+        self.providers = providers
+        self._cooldown: dict[tuple[str, str], float] = {}  # (provider, role) → monotonic time it may be retried
+        self._notes: list[str] = []
+        self.active: dict[str, str] = {}  # role → provider that answered last
+        for p in providers[:-1]:
+            p.rate_limit_budget_s = SWITCH_BUDGET_S
+
+    @property
+    def status_notes(self) -> list[str]:  # type: ignore[override]
+        out = list(self._notes)
+        for p in self.providers:
+            out += [n for n in p.status_notes if n not in out]
+        return out[-8:]
+
+    @property
+    def name(self) -> str:
+        return " → ".join(p.name for p in self.providers)
+
+    def _note(self, text: str) -> None:
+        if text not in self._notes:
+            self._notes.append(text)
+
+    def _run(self, role: str, call: Any) -> str:
+        now = time.monotonic()
+        candidates = [p for p in self.providers if self._cooldown.get((p.name, role), 0) <= now]
+        if not candidates:  # everything is cooling down: try them all anyway rather than fail without trying
+            candidates = list(self.providers)
+        last: LLMUnavailable | None = None
+        for i, p in enumerate(candidates):
+            try:
+                text = call(p)
+            except LLMRateLimited as exc:
+                last = exc
+                wait = exc.retry_in if exc.retry_in is not None else DAILY_COOLDOWN_S
+                self._cooldown[(p.name, role)] = time.monotonic() + wait
+                if i + 1 < len(candidates):
+                    self._note(f"{p.name} {'daily quota' if exc.retry_in is None else 'rate limit'} reached for "
+                               f"{role} tasks — using {candidates[i + 1].name} for now.")
+                continue
+            except LLMConfigError as exc:
+                last = exc
+                self._cooldown[(p.name, role)] = time.monotonic() + CONFIG_COOLDOWN_S
+                if i + 1 < len(candidates):
+                    self._note(f"{p.name} rejected the request — using {candidates[i + 1].name} for {role} tasks.")
+                continue
+            except LLMUnavailable as exc:
+                last = exc
+                continue
+            if self.active.get(role) != p.name:
+                self.active[role] = p.name
+            return text
+        assert last is not None
+        raise last
+
+    def chat(self, messages: list[dict], model: str, json_mode: bool = False, temperature: float = 0.1,
+             prompt_name: str = "unnamed") -> str:
+        role = role_of(model)
+        return self._run(role, lambda p: p.chat_role(role, messages, json_mode, temperature, prompt_name))
+
+    def vision(self, image_bytes: bytes, prompt: str, model: str, prompt_name: str = "vision",
+               json_mode: bool = True, mime: str = "image/png") -> str:
+        return self._run("vision", lambda p: p.vision_role(image_bytes, prompt, prompt_name, json_mode, mime))
+
+
+def build_providers() -> list[Any]:
+    s = get_settings()
+    keys = {"groq": s.groq_api_key.strip(), "gemini": s.gemini_api_key.strip()}
+    out: list[Any] = []
+    for name in [x.strip().lower() for x in s.llm_provider_order.split(",") if x.strip()]:
+        if name == "groq" and keys["groq"]:
+            out.append(LLMClient(keys["groq"]))
+        elif name == "gemini" and keys["gemini"]:
+            from medifact.llm.gemini import GeminiClient
+
+            out.append(GeminiClient(keys["gemini"]))
+    return out
+
+
 _llm: BaseLLM | None = None
 
 
@@ -272,12 +384,13 @@ def get_llm() -> BaseLLM:
     global _llm
     if _llm is None:
         settings = get_settings()
-        if settings.use_mock:
+        providers = [] if settings.use_mock else build_providers()
+        if not providers:
             from medifact.llm.mock import MockLLM
 
             _llm = MockLLM()
         else:
-            _llm = LLMClient(settings.groq_api_key)
+            _llm = FallbackLLM(providers)
     return _llm
 
 

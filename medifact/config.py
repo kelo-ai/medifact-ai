@@ -51,6 +51,11 @@ class Settings:
     model_fast: str = "openai/gpt-oss-20b"
     model_vision: str = "qwen/qwen3.8-27b"
     vision_max_tokens: int = 900
+    gemini_api_key: str = ""
+    gemini_model_reasoning: str = "gemini-flash-latest"
+    gemini_model_fast: str = "gemini-flash-lite-latest"
+    gemini_model_vision: str = "gemini-flash-latest"
+    llm_provider_order: str = "groq,gemini"
     tesseract_cmd: str = field(default_factory=_default_tesseract)
     encryption_key: str = ""
     db_path: Path = field(default_factory=lambda: ROOT_DIR / "data" / "medifact.db")
@@ -62,7 +67,7 @@ class Settings:
 
     @property
     def use_mock(self) -> bool:
-        return self.mock_llm or not self.groq_api_key.strip()
+        return self.mock_llm or not (self.groq_api_key.strip() or self.gemini_api_key.strip())
 
 
 def _as_fernet_key(secret: str) -> str:
@@ -111,6 +116,11 @@ def load_settings() -> Settings:
         model_fast=env("GROQ_MODEL_FAST", "openai/gpt-oss-20b"),
         model_vision=env("GROQ_MODEL_VISION", "qwen/qwen3.8-27b"),
         vision_max_tokens=int(env("GROQ_VISION_MAX_TOKENS", "900") or 900),
+        gemini_api_key=env("GEMINI_API_KEY", ""),
+        gemini_model_reasoning=env("GEMINI_MODEL_REASONING", "gemini-flash-latest"),
+        gemini_model_fast=env("GEMINI_MODEL_FAST", "gemini-flash-lite-latest"),
+        gemini_model_vision=env("GEMINI_MODEL_VISION", "gemini-flash-latest"),
+        llm_provider_order=env("LLM_PROVIDER_ORDER", "groq,gemini"),
         tesseract_cmd=env("TESSERACT_CMD", "") or _default_tesseract(),
         encryption_key=key,
         db_path=_resolve(env("MEDIFACT_DB_PATH", "data/medifact.db")),

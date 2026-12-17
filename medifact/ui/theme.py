@@ -37,8 +37,13 @@ def system_status_lines() -> list[str]:
     from medifact.ocr.tesseract_ocr import ocr_lang, tesseract_available
 
     s = get_settings()
-    lines = ["AI: MockLLM (demo)" if s.use_mock else f"AI: Groq · {s.model_reasoning}"]
-    lines += get_llm().status_notes[-4:] if not s.use_mock else []
+    llm = get_llm()
+    if s.use_mock or not hasattr(llm, "providers"):
+        lines = ["AI: MockLLM (demo)"]
+    else:
+        lines = [f"AI: {llm.name}" + ("" if len(llm.providers) > 1 else " (add GEMINI_API_KEY for a backup)")]
+        lines += [f"Now answering {role} tasks: {name}" for role, name in sorted(llm.active.items())]
+        lines += llm.status_notes[-4:]
     lines.append(f"OCR: Tesseract ({ocr_lang()})" if tesseract_available() else "OCR: Tesseract not installed")
     return lines
 
