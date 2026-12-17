@@ -18,13 +18,30 @@ FORM_WORDS = {
 }
 _FORM_RE = re.compile(r"^\s*(?:\d+[.)]\s*)?(tab|tablet|tabs|cap|capsule|syp|syrup|susp|inj|injection|"
                       r"drops?|gtt|cream|oint|gel)\s*[.:,\-]?\s+(.*)$", re.IGNORECASE)
-_STRENGTH_RE = re.compile(r"(\d+(?:\.\d+)?\s?(?:mg|mcg|µg|g|ml|iu|units|%)(?:\s?/\s?\d*\s?(?:ml|mg))?)", re.IGNORECASE)
+_STRENGTH_RE = re.compile(r"((?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(?:mg|mcg|µg|g|ml|iu|units|%)(?:\s?/\s?\d*\s?(?:ml|mg))?)", re.IGNORECASE)
 _DOSE_RE = re.compile(r"(\d+(?:\.\d+)?\s?(?:ml|tsp|tab|tabs|tablet|tablets|cap|caps|drops|puffs?|spoons?))\b", re.IGNORECASE)
 _FREQ_RE = re.compile(
     r"(\d\s*[+\-]\s*\d\s*[+\-]\s*\d(?:\s*[+\-]\s*\d)?|\bQID\b|\bTDS\b|\bTID\b|\bBID\b|\bBD\b|\bOD\b|\bHS\b|\bSOS\b|\bPRN\b|"
-    r"when needed|as needed|once daily|twice daily|thrice daily)", re.IGNORECASE)
-_TIMING_RE = re.compile(r"(before meals?|after meals?|with meals?|empty stomach|at night|bedtime|khane se pehle|"
-                        r"khane ke baad|\bAC\b|\bPC\b)", re.IGNORECASE)
+    r"when needed|as needed|once daily|twice daily|thrice daily|"
+    # written schedules are copied as written; parse_frequency flags anything that is not daily
+    r"(?:once|twice)\s+(?:a|per|every)\s+(?:week|month)|once\s+weekly|once\s+monthly|\bweekly\b|\bmonthly\b|"
+    r"every other day|alternate days?|(?:one|two|three|four|\d)\s+times\s+(?:a|per)\s+day|"
+    # Roman Urdu: "din mein 3 baar", "hafte mein 1 baar", "subah shaam", "raat"
+    r"(?:din|hafte|hafta|mahine|mahina)\s+(?:mein|me|main|men|mai)\s+\w+\s+(?:baar|bar|dafa|dafah|martaba)|"
+    r"\b(?:subah|dopahar|dopehar|shaam|sham|raat)\b(?:\s*(?:,|aur|or)?\s*\b(?:subah|dopahar|dopehar|shaam|sham|raat)\b)*)",
+    re.IGNORECASE)
+_TIMING_RE = re.compile(r"((?:before|after|with)\s*(?:meals?|food|breakfast|lunch|dinner)|empty stomach|at night|"
+                        r"bedtime|khane se pehle|khane ke baad|khane ke bad|nihar munh|nehar munh|"
+                        r"(?:raat ko )?sone se pehle|\bAC\b|\bPC\b)", re.IGNORECASE)
+# OCR often reads a zero in "1+0+1" as the letter O ("0O+0+1", "1+O+1")
+_PLUS_RUN = re.compile(r"(?<![\w])(?:[0-4Oo]{1,2}\s*\+\s*){2,3}[0-4Oo]{1,2}(?![\w])")
+
+
+def _fix_plus_ocr(line: str) -> str:
+    def fix(m: re.Match[str]) -> str:
+        parts = [re.sub(r"0+", "0", p.strip().replace("O", "0").replace("o", "0")) for p in m.group(0).split("+")]
+        return "+".join(parts)
+    return _PLUS_RUN.sub(fix, line)
 _DURATION_RE = re.compile(r"((?:x|×|\*|for)\s*\d+\s*(?:days?|weeks?|months?)|\d+\s*(?:days?|weeks?|months?)|"
                           r"(?<![\d/])\d+\s*/\s*(?:7|52|12)(?![\d/]))", re.IGNORECASE)
 _DATE_RES = [
@@ -71,7 +88,7 @@ def _label_value(lines: list[str], labels: tuple[str, ...]) -> str | None:
 
 
 def parse_prescription_text(text: str) -> dict:
-    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    lines = [_fix_plus_ocr(ln.strip()) for ln in (text or "").splitlines() if ln.strip()]
     doctor = next((ln for ln in lines if re.match(r"^\s*Dr\.?\s+[A-Z]", ln)), None)
     if doctor:
         doctor = doctor.split("|")[0].strip()
@@ -79,6 +96,9 @@ def parse_prescription_text(text: str) -> dict:
                    and not re.match(r"^\s*Dr\.?\s", ln)), None)
     date_line = _label_value(lines, ("date", "dated"))
     date = normalize_date(date_line) if date_line else None
+    if not date:  # label unreadable (e.g. OCR "pate:"): use a date only if the page contains exactly one
+        found = {d for d in (normalize_date(ln) for ln in lines) if d}
+        date = found.pop() if len(found) == 1 else None
     diagnosis = _label_value(lines, ("diagnosis", "dx", "provisional diagnosis"))
 
     medicines = []
@@ -90,7 +110,8 @@ def parse_prescription_text(text: str) -> dict:
         rest = m.group(2)
         strength_m = _STRENGTH_RE.search(rest)
         freq_m = _FREQ_RE.search(rest)
-        name_end = min([x.start() for x in (strength_m, freq_m) if x] or [len(rest)])
+        lead_dose_m = _DOSE_RE.search(rest)
+        name_end = min([x.start() for x in (strength_m, freq_m, lead_dose_m) if x] or [len(rest)])
         name = rest[:name_end].strip(" -.,:")
         if not name:
             continue
@@ -115,7 +136,8 @@ def parse_prescription_text(text: str) -> dict:
             "form": _field(form, 0.9),
             "dose": _field(dose_m.group(1) if dose_m else None, 0.7),
             "frequency": _field(freq_m.group(1) if freq_m else None, 0.85),
-            "timing": _field(timing_m.group(1) if timing_m else None, 0.8),
+            "timing": _field(re.sub(r"(?i)^(before|after|with)(?=[a-z])", r"\1 ", timing_m.group(1)) if timing_m else None,
+                             0.8),  # OCR "Afterdinner" → "After dinner"
             "duration": _field(dur_m.group(1) if dur_m else None, 0.85),
             "instructions": _field(instr, 0.7),
             "source_text": ln,
@@ -137,6 +159,7 @@ _SKIP_LAB = re.compile(r"^(test|patient|age|sex|gender|ref|reference|sample|coll
                        r"report|specimen|doctor|consultant|address|phone|tel)\b", re.IGNORECASE)
 
 
+_TRAILING_FLAG_JUNK = re.compile(r"^(.*\d\s*[-–]\s*\d+(?:\.\d+)?)\s+([^\s\d]{1,3})$")
 _ADDRESS_WORDS = re.compile(r"\b(tel|ph|phone|fax|avenue|road|street|sector|block|email|www)\b", re.IGNORECASE)
 
 
@@ -149,6 +172,11 @@ def parse_lab_text(text: str) -> dict:
     for ln in lines:
         if _SKIP_LAB.match(ln) or _ADDRESS_WORDS.search(ln):
             continue
+        # an unreadable flag after the range (OCR reads "L" as "E", "iE", "[b"): drop it and keep the row.
+        # Status is computed from the printed range anyway, never from the flag.
+        junk = _TRAILING_FLAG_JUNK.match(ln)
+        if junk and junk.group(2).upper() not in {"H", "L", "HI", "LO"}:
+            ln = junk.group(1)
         m = _LAB_ROW.match(ln)
         if not m:
             continue

@@ -127,3 +127,13 @@ All covered by `tests/test_review_regressions.py`.
 - Root cause: Streamlit runs each script run in a new thread. The app kept one never-closed connection per thread. When a run was interrupted mid-write (e.g. a second click during the slow demo seeding raises Streamlit's RerunException, a BaseException), that connection kept its open transaction and the write lock forever, so every later write timed out after 15 s.
 - Fix: `run_scope()` wraps every run in `app.py`; on exit, including rerun/stop, it rolls back any unfinished transaction and closes the run's connection (this also stops a connection leaking per run).
 - Test added: `tests/test_db_locking.py`. It fails with the exact production error when the scope is disabled and passes with it.
+
+### 2026-12-18 — Live-demo pack and mobile/sidebar fixes
+Found while building `demo_data/live_demo/` and checking it with real OCR, live Groq and headless Chromium screenshots:
+- Parser: "din mein 3 baar" / "دن میں 3 بار" was unclear → supported (only with "din", so a bare "2 bar" stays unclear); "hafte"/"mahine" added to non-daily. The rule-based parser now handles "50,000 IU", written schedules ("once a week", Roman Urdu slot words), "nihar munh", "sone se pehle", "Afterdinner", OCR "0O+0+1", an unreadable "Date" label (only if the page has exactly one date), and a dose glued to the name.
+- Lab OCR: an unreadable flag column ("Ee", "[b") made rows mis-parse → stripped before matching; junk after a printed range removed.
+- Prescription Agent: OCR text that yields no medicines now also tries the vision model; weak-OCR threshold 55 → 65 (live Groq invented "Gaucophage KR" from confidence-57 text). Schedule words in the timing column are copied to an empty frequency at review-level confidence.
+- Sidebar: the language dropdown was white-on-white (global white text) → round radio "pills".
+- **Critical:** CSS hid `stToolbar`, which in Streamlit 1.68 contains the button that re-opens the sidebar, so phone users (and desktop users after collapsing it) could not open the menu. Only the dev menu/deploy button are hidden now; phones get a navy 44 px menu button.
+- Mobile: no responsive CSS existed → added; sidebar `auto` (closed on phones); dose buttons moved to their own horizontal row (were truncated to "Mis…").
+- Verified with screenshots at 1400×900 and 390×844: no horizontal overflow, language switch works both ways, navigation works.

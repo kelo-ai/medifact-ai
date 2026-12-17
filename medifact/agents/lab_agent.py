@@ -31,6 +31,9 @@ def parse_number(text: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
+_RANGE_TAIL_JUNK = re.compile(r"(?<=\d)\s+[^\s\d<>≤≥.\-–]{1,3}$")
+
+
 def parse_range(text: str | None) -> tuple[float | None, float | None]:
     """Parse a PRINTED range. Returns (low, high); (None, None) if nothing numeric is printed."""
     if not text or not text.strip():
@@ -105,6 +108,9 @@ class LabAgent:
         output = output or LLMLabOutput()
         if output.sample_date:
             output.sample_date = hp.normalize_date(output.sample_date) or output.sample_date
+        for t in output.tests:  # OCR noise from the flag column ("30 - 100 [b") is not part of the printed range
+            if t.reference_range_as_printed:
+                t.reference_range_as_printed = _RANGE_TAIL_JUNK.sub("", t.reference_range_as_printed).strip() or None
         ex = LabExtraction(**output.model_dump(), raw_ocr_text=read.text,
                            ocr_mean_confidence=round(read.mean_confidence, 1), extraction_method=method)  # type: ignore[arg-type]
         statuses = []

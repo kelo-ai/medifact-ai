@@ -19,7 +19,9 @@ prescription into JSON. You never interpret, complete or correct medical content
 
 Extraction rules:
 - Extract ONLY what is written. If a field is not present or unreadable, use null. NEVER guess from typical usage.
-- Keep frequency exactly as written (e.g. "1+0+1", "BD", "TDS", "SOS", "subah", "0+0+1").
+- Keep frequency exactly as written (e.g. "1+0+1", "BD", "TDS", "SOS", "subah", "0+0+1"). Copy the whole phrase,
+  including Roman Urdu words: "din mein 3 baar" (not "3 baar"), "subah shaam", "raat ko sone se pehle".
+  Schedule words such as "subah" or "raat" belong in frequency; meal words ("nihar munh", "khane ke baad") in timing.
 - Keep duration exactly as written (e.g. "x 5 days", "5/7", "1/52", "3 months"). If no duration is written, null.
 - Timing as written (e.g. "after meal", "before meal", "khane ke baad", "at night").
 - diagnosis_as_written only if the doctor actually wrote a diagnosis; otherwise null.

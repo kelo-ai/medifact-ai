@@ -53,17 +53,17 @@ with safe_page("loading your dashboard"):
             ui.empty_state("🗓️", t("no_doses_today"), "Verified prescriptions with clear instructions create reminders here.")
         for d in doses:
             with st.container(border=True):
-                cols = st.columns([3.2, 1, 1, 1])
                 detail = " · ".join(x for x in [d["strength"], d["dose"], d["timing"]] if x)
-                with cols[0]:
-                    ui.dose_row(d["time"], d["name"], detail, d["status"], d["overdue"])
+                ui.dose_row(d["time"], d["name"], detail, d["status"], d["overdue"])
                 if d["status"] == "pending":
-                    if cols[1].button(t("taken"), key=f"tk{d['id']}", type="primary", use_container_width=True):
-                        meds.mark(uid, d["id"], "taken"); st.rerun()
-                    if cols[2].button(t("missed"), key=f"ms{d['id']}", use_container_width=True):
-                        meds.mark(uid, d["id"], "missed"); st.session_state["missed_note"] = True; st.rerun()
-                    if cols[3].button(t("skipped"), key=f"sk{d['id']}", use_container_width=True):
-                        meds.mark(uid, d["id"], "skipped"); st.rerun()
+                    # buttons on their own row, side by side on phones too (st.columns would stack them)
+                    with st.container(horizontal=True, gap="small"):
+                        if st.button(f"✓ {t('taken')}", key=f"tk{d['id']}", type="primary", width="stretch"):
+                            meds.mark(uid, d["id"], "taken"); st.rerun()
+                        if st.button(t("missed"), key=f"ms{d['id']}", width="stretch"):
+                            meds.mark(uid, d["id"], "missed"); st.session_state["missed_note"] = True; st.rerun()
+                        if st.button(t("skipped"), key=f"sk{d['id']}", width="stretch"):
+                            meds.mark(uid, d["id"], "skipped"); st.rerun()
         if st.session_state.pop("missed_note", False):
             st.info(MISSED_NOTE)
 

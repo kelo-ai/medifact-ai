@@ -54,12 +54,27 @@ class PrescriptionAgent:
                 notes.append(note)
             if output is not None and not output.medicines and read.text.strip():
                 output = None  # vision found nothing; fall back to whatever OCR read
+        tried_vision = read.is_weak or read.tesseract_missing
         if output is None and read.text.strip():
             output, note = self.extract_from_text(read.text)
             if note:
                 notes.append(note)
+        if (output is None or not output.medicines) and not tried_vision and read.image_bytes:
+            # OCR text looked fine but no medicine could be read from it: let the vision model look at the image
+            vision, note = self.extract_with_vision(read)
+            if vision is not None and vision.medicines:
+                output, method = vision, "vision_fallback"
+                notes.append("No medicines could be read from the OCR text — the vision model read the image instead.")
+            elif note:
+                notes.append(note)
         if output is None:
             output = LLMPrescriptionOutput()
+        for m in output.medicines:
+            # schedule words written in the timing column ("subah nihar munh", "raat ko sone se pehle") are the
+            # written frequency: copy them over, at review-level confidence so the patient checks them
+            if not m.frequency.value and m.timing.value and parse_frequency(m.timing.value).known:
+                m.frequency.value = m.timing.value
+                m.frequency.confidence = min(m.timing.confidence, 0.7)
         # normalise a written date to ISO (deterministic, keeps confidence)
         if output.prescription_date.value:
             iso = hp.normalize_date(output.prescription_date.value)

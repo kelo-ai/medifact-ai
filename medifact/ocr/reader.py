@@ -7,7 +7,7 @@ from medifact.ocr.pdf_reader import read_pdf
 from medifact.ocr.preprocess import decode_image
 from medifact.ocr.tesseract_ocr import ocr_best, tesseract_available
 
-WEAK_CONFIDENCE = 55.0
+WEAK_CONFIDENCE = 65.0  # below this, the vision model also reads the image
 WEAK_MIN_CHARS = 20
 
 

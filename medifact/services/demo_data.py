@@ -88,7 +88,8 @@ def _font(size: int, bold: bool = False):
     return ImageFont.load_default(size=size)
 
 
-def make_rx_image(rx: dict, seed: int) -> bytes:
+def make_rx_image(rx: dict, seed: int, noise: float = 6, blur: float = 0.4, tilt: float = 2.0,
+                  med_font: int = 40) -> bytes:
     import numpy as np
     from PIL import Image, ImageDraw, ImageFilter
     from PIL.PngImagePlugin import PngInfo
@@ -112,15 +113,16 @@ def make_rx_image(rx: dict, seed: int) -> bytes:
     d.text((60, y), "Rx", font=_font(60, True), fill=(11, 31, 58)); y += 95
     ink = (25, 35, 110)  # blue pen
     for line in rx["meds"]:
-        d.text((80 + rng.randint(-6, 6), y), line, font=_font(40), fill=ink)
+        d.text((80 + rng.randint(-6, 6), y), line, font=_font(med_font), fill=ink)
         y += 84
     d.text((w - 420, h - 160), "Signature: ______", font=_font(30), fill=(40, 40, 40))
     # paper noise + slight rotation, so preprocessing is exercised
     arr = np.asarray(img).astype("int16")
-    noise = np.random.default_rng(seed).normal(0, 6, arr.shape)
+    noise = np.random.default_rng(seed).normal(0, noise, arr.shape)
     img = Image.fromarray(np.clip(arr + noise, 0, 255).astype("uint8"))
-    img = img.filter(ImageFilter.GaussianBlur(0.4))
-    img = img.rotate(rng.uniform(-2.0, 2.0), expand=False, fillcolor=(245, 244, 238), resample=Image.BICUBIC)
+    if blur:
+        img = img.filter(ImageFilter.GaussianBlur(blur))
+    img = img.rotate(rng.uniform(-tilt, tilt), expand=False, fillcolor=(245, 244, 238), resample=Image.BICUBIC)
     meta = PngInfo()
     # MockLLM's simulated vision model reads this; real OCR / Groq vision never use it.
     meta.add_text("medifact_demo_text", rx_text(rx))

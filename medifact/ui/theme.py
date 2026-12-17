@@ -51,8 +51,9 @@ def sidebar(user_id: int) -> None:
                     f'<div class="mf-side-user">{user.get("full_name", "")}</div>', unsafe_allow_html=True)
         lang_labels = {"en": "English", "ur": "اردو"}
         current = st.session_state.get("lang", "en")
-        choice = st.selectbox(t("language"), list(lang_labels), index=list(lang_labels).index(current),
-                              format_func=lambda k: lang_labels[k], key="lang_select")
+        # round radio buttons, always visible (a dropdown was white-on-white in the dark sidebar and fiddly on phones)
+        choice = st.radio(t("language"), list(lang_labels), index=list(lang_labels).index(current),
+                          format_func=lambda k: lang_labels[k], key="lang_select", horizontal=True)
         if choice != current:
             st.session_state["lang"] = choice
             repo.update_profile(conn, user_id, preferred_language=choice)

@@ -5,7 +5,18 @@
   --success: #1E9E6A; --warning: #E8A317; --danger: #D64545; --info: #2F6FDB; --bg-soft: #F4F7FB;
 }
 html, body, [class*="css"], .stMarkdown, .stButton button, input, textarea { font-family: 'Inter', sans-serif; }
-#MainMenu, footer, [data-testid="stToolbar"], .stDeployButton, [data-testid="stAppDeployButton"] { display: none !important; visibility: hidden; }
+/* hide Streamlit's developer menu and deploy button, but NOT the toolbar itself: the button that re-opens the
+   sidebar lives inside it (hiding it left phone users with no way to open the menu) */
+#MainMenu, footer, .stDeployButton, [data-testid="stAppDeployButton"], [data-testid="stMainMenu"],
+[data-testid="stToolbarActions"] { display: none !important; }
+[data-testid="stExpandSidebarButton"] { visibility: visible !important; }
+[data-testid="stExpandSidebarButton"] button, [data-testid="stExpandSidebarButton"] {
+  color: var(--navy) !important; }
+@media (max-width: 768px) {  /* a clear, finger-sized "Menu" button on phones */
+  [data-testid="stExpandSidebarButton"] { background: var(--navy); border-radius: 10px; min-width: 44px; min-height: 44px;
+    align-items: center; justify-content: center; }
+  [data-testid="stExpandSidebarButton"], [data-testid="stExpandSidebarButton"] * { color: #FFFFFF !important; }
+}
 header[data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 1.6rem; max-width: 1280px; }
 
@@ -16,8 +27,26 @@ section[data-testid="stSidebar"] [data-testid="stSidebarNavLink"] { border-radiu
 section[data-testid="stSidebar"] [data-testid="stSidebarNavLink"]:hover { background: rgba(255,255,255,0.08); }
 section[data-testid="stSidebar"] [data-testid="stSidebarNavLink"][aria-current="page"] { background: var(--teal); }
 section[data-testid="stSidebar"] .stButton button { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); }
+/* Sidebar language switch: two round-button "pills", white ring, teal when selected (Streamlit 1.5x+ markup) */
+section[data-testid="stSidebar"] [data-testid="stRadioGroup"] { gap: 8px; flex-wrap: wrap; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] {
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.28); border-radius: 999px;
+  padding: 8px 16px 8px 10px; margin: 0; min-height: 42px; display: flex; align-items: center; cursor: pointer; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"][data-selected="true"] {
+  background: var(--teal); border-color: var(--teal); }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div { display: flex; align-items: center; gap: 8px; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div > div:first-child {
+  width: 18px !important; height: 18px !important; min-width: 18px; border-radius: 50% !important;
+  background: transparent !important; border: 2px solid #FFFFFF !important; box-shadow: none !important; margin: 0 !important; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child {
+  background: #FFFFFF !important; box-shadow: inset 0 0 0 4px var(--teal) !important; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div > div:first-child > div { display: none !important; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] p { color: #FFFFFF !important; font-weight: 600; margin: 0; }
+/* any dropdown list opened from the sidebar renders outside it: keep its text dark on white */
+[data-baseweb="popover"] li, [data-baseweb="popover"] li * { color: var(--navy) !important; }
 section[data-testid="stSidebar"] [data-baseweb="select"] * { color: var(--navy) !important; }
 section[data-testid="stSidebar"] [data-baseweb="select"] > div { background: #FFFFFF; }
+section[data-testid="stSidebar"] [data-testid="stSidebarNavLink"] { min-height: 42px; }  /* finger-sized */
 .mf-side-brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:1.15rem; margin-bottom: 6px; }
 .mf-side-user { font-size: .85rem; opacity: .8; margin-bottom: 10px; }
 .mf-status { font-size: .78rem; opacity: .85; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.06); margin-top: 6px; }
@@ -111,3 +140,31 @@ h1, h2, h3, h4 { color: var(--navy); font-weight: 700; letter-spacing: -0.01em; 
 .stButton button[kind="primary"] { background: var(--teal); border-color: var(--teal); }
 .stButton button { border-radius: 8px; font-weight: 600; }
 div[data-testid="stExpander"] { border: 1px solid var(--border); border-radius: 12px; }
+
+/* ---------- Phones and small tablets ---------- */
+@media (max-width: 768px) {
+  .block-container { padding: 3.2rem 0.8rem 2rem 0.8rem !important; }
+  .mf-page-title { font-size: 1.35rem; }
+  .mf-page-sub { margin-bottom: 12px; font-size: .9rem; }
+  .mf-card { padding: 14px; border-radius: 10px; }
+  .mf-metric { padding: 12px 14px; margin-bottom: 8px; }
+  .mf-metric .value { font-size: 1.45rem; }
+  .mf-med { flex-direction: column; }
+  .mf-ring { width: 52px; height: 52px; } .mf-ring span { width: 40px; height: 40px; font-size: .74rem; }
+  .mf-dose { flex-wrap: wrap; gap: 6px; }
+  .mf-chat-user { margin-left: 6%; } .mf-chat-bot { margin-right: 0; }
+  .mf-trace-row { flex-wrap: wrap; gap: 4px 10px; }
+  .mf-trace-row .agent { min-width: 0; } .mf-trace-row .ms { min-width: 0; text-align: left; }
+  .mf-trace-row .sum { flex-basis: 100%; }
+  .mf-auth-left { min-height: 0; padding: 24px 20px; border-radius: 12px; }
+  .mf-auth-left h1 { font-size: 1.5rem; margin-top: 10px; }
+  .mf-auth-left .tag { margin-bottom: 14px; }
+  .mf-auth-left .vp { margin: 10px 0; }
+  .mf-auth-left .safe { margin-top: 18px; }
+  .stButton button, .stDownloadButton button, [data-testid="stFormSubmitButton"] button { min-height: 44px; }
+  [data-testid="stDataFrame"], [data-testid="stDataEditor"], [data-testid="stTable"] { overflow-x: auto; }
+  .js-plotly-plot, .plot-container { max-width: 100% !important; }
+}
+/* nothing may push the page wider than the screen */
+html, body, [data-testid="stAppViewContainer"] { overflow-x: hidden; }
+img, svg, canvas { max-width: 100%; }

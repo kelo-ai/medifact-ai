@@ -64,7 +64,13 @@ BROAD_WORDS = {"medicine", "medicines", "medication", "medications", "taking", "
                "sugar", "profile", "on"}
 GENERIC_WORDS = {"last", "latest", "recent", "when", "value", "values", "taking", "take", "much", "many", "often",
                  "time", "times", "today", "date", "was", "were", "any", "which", "outside", "inside", "printed",
-                 "help", "need", "know", "list", "summary", "current", "currently", "kon", "si", "hain"}
+                 "help", "need", "know", "list", "summary", "current", "currently", "kon", "si", "hain", "now", "right",
+                 "still", "show", "did", "does", "say", "says", "mean", "means"}
+# plain-language words → the test/medicine names printed on records (simulated "understanding", demo mode only)
+SYNONYMS = {"thyroid": {"tsh", "t4", "t3"}, "kidney": {"creatinine", "urea"}, "kidneys": {"creatinine", "urea"},
+            "sugar": {"glucose", "hba1c"}, "diabetes": {"glucose", "hba1c"}, "cholesterol": {"ldl", "hdl", "triglycerides"},
+            "fats": {"ldl", "hdl", "triglycerides", "cholesterol"}, "cbc": {"hemoglobin", "wbc", "platelet", "rbc", "mcv"},
+            "anemia": {"hemoglobin"}, "anaemia": {"hemoglobin"}, "vitamin": {"vitamin"}}
 URDU_MED = ["دوا", "دوائی", "دوائیں"]
 URDU_LAB = ["ٹیسٹ", "رپورٹ"]
 
@@ -165,6 +171,9 @@ class MockLLM(BaseLLM):
         ctx_lines = [ln.strip() for ln in (ctx_match.group(1) if ctx_match else "").splitlines()
                      if re.match(r"^\[[A-Z]+(-\d+)?\]", ln.strip())]
         q_toks = _tokens(question)
+        for w in list(q_toks):
+            if w in SYNONYMS:
+                q_toks = (q_toks - {w}) | SYNONYMS[w] | ({"test"} if w != "vitamin" else set())
         generic = MED_WORDS | LAB_WORDS | PROFILE_WORDS | GENERIC_WORDS
         specific_q = {t for t in q_toks if t not in generic}
         all_ctx = set().union(*(_tokens(ln) for ln in ctx_lines)) if ctx_lines else set()

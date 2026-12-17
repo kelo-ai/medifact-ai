@@ -16,7 +16,7 @@ from medifact.services.i18n import t  # noqa: E402
 from medifact.ui.components import esc, html_block  # noqa: E402
 from medifact.ui.theme import demo_banner, inject_css, logo_svg, safe_page, sidebar  # noqa: E402
 
-st.set_page_config(page_title="MediFact AI", page_icon="🩺", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="MediFact AI", page_icon="🩺", layout="wide", initial_sidebar_state="auto")  # open on desktop, closed on phones
 inject_css()
 st.session_state.setdefault("lang", "en")
 

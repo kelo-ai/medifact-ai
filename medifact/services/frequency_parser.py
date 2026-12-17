@@ -41,7 +41,7 @@ _PLUS4 = re.compile(rf"(?<![\d/.\-+])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NU
 _PLUS3 = re.compile(rf"(?<![\d/.\-+])({_NUM})\s*[+\-]\s*({_NUM})\s*[+\-]\s*({_NUM})(?![\d/.\-+])")
 # Non-daily schedules (weekly, monthly, alternate days…) are never turned into daily reminders.
 _NON_DAILY = re.compile(r"(week|weekly|wk\b|month|monthly|fortnight|alternate|every other|every \d+ (days|hours)|"
-                        r"\bq\d+h\b|\bstat\b|hafta|haftay|mahina|din chhor|ہفت|مہین|ماہ)", re.IGNORECASE)
+                        r"\bq\d+h\b|\bstat\b|hafta|haftay|hafte|mahina|mahine|din chhor|ہفت|مہین|ماہ)", re.IGNORECASE)
 
 
 def _nonzero(tok: str) -> bool:
@@ -75,6 +75,19 @@ _SLOT_WORDS = [
 ]
 
 
+# "din mein 3 baar" / "دن میں 3 بار" — only with an explicit "day", so a bare "2 bar" stays unclear.
+_TIMES_A_DAY = re.compile(r"(?:\bdin\s+(?:mein|me|main|men|mai)|دن\s*میں)\s*([1-4]|ek|aik|do|teen|tin|char|chaar|ایک|دو|تین|چار)"
+                          r"\s*(?:baar|bar|dafa|dafah|martaba|bār|بار|دفعہ|مرتبہ)(?![a-z])", re.IGNORECASE)
+_COUNT_WORDS = {"ek": 1, "aik": 1, "do": 2, "teen": 3, "tin": 3, "char": 4, "chaar": 4,
+                "ایک": 1, "دو": 2, "تین": 3, "چار": 4}
+_N_TIMES = {
+    1: (_slots("morning"), "Once a day (morning)"),
+    2: (_slots("morning", "night"), "2 times a day"),
+    3: (_slots("morning", "afternoon", "night"), "3 times a day"),
+    4: (list(QID_TIMES), "4 times a day"),
+}
+
+
 def parse_frequency(raw: str | None) -> FrequencyResult:
     if not raw or not raw.strip():
         return FrequencyResult(False, label="Frequency not written")
@@ -106,6 +119,14 @@ def parse_frequency(raw: str | None) -> FrequencyResult:
         if pat.search(text):
             return FrequencyResult(result.known, result.times_per_day, list(result.slots), label=result.label)
 
+    m = _TIMES_A_DAY.search(text)
+    if m:
+        tok = m.group(1).lower()
+        n = int(tok) if tok.isdigit() else _COUNT_WORDS.get(tok)
+        if n in _N_TIMES:
+            slots, label = _N_TIMES[n]
+            return FrequencyResult(True, n, list(slots), label=label)
+
     found = [slot for slot, pats in _SLOT_WORDS if any(p.search(text) for p in pats)]
     if found:
         return FrequencyResult(True, len(found), _slots(*found), label=f"{len(found)} time(s) a day ({', '.join(found)})")
@@ -113,9 +134,9 @@ def parse_frequency(raw: str | None) -> FrequencyResult:
     return FrequencyResult(False, label="Unclear frequency")
 
 
-_BEFORE = [_w(r"a\.?c\.?"), _w(r"before (meal|meals|food|breakfast|lunch|dinner)"), _w(r"empty stomach"),
+_BEFORE = [_w(r"a\.?c\.?"), _w(r"before\s*(meal|meals|food|breakfast|lunch|dinner)"), _w(r"empty stomach"),
            _w(r"khane se pehle"), _w(r"khana se pehle"), re.compile(r"کھانے سے پہلے"), _w(r"nihar munh")]
-_AFTER = [_w(r"p\.?c\.?"), _w(r"after (meal|meals|food|breakfast|lunch|dinner)"), _w(r"with (meal|meals|food)"),
+_AFTER = [_w(r"p\.?c\.?"), _w(r"after\s*(meal|meals|food|breakfast|lunch|dinner)"), _w(r"with\s*(meal|meals|food)"),
           _w(r"khane ke baad"), _w(r"khane ke bad"), _w(r"khana ke baad"), re.compile(r"کھانے کے بعد")]
 _NIGHT = [_w(r"h\.?s\.?"), _w(r"at night"), _w(r"bedtime"), _w(r"raat"), re.compile(r"رات")]
 
