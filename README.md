@@ -140,7 +140,8 @@ streamlit run app.py
 | Key | Meaning |
 |---|---|
 | `GROQ_API_KEY` | Groq key. **Leave empty for demo mode**: MockLLM simulates AI responses and the UI shows a banner. |
-| `GROQ_MODEL_REASONING` / `_FAST` / `_VISION` | Model names (if one isn't available, the app falls back to the closest available model and shows it under *System status*). |
+| `GROQ_MODEL_REASONING` / `_FAST` / `_VISION` | Defaults: `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`. The Llama 3.x models named in the original brief have been retired by Groq. If a configured model isn't available, the app switches to an available chat model and says so under *System status*. |
+| `GROQ_VISION_MAX_TOKENS` | Output cap for vision calls (default 900; the free tier allows 1,000 output tokens/minute on the vision model). |
 | `TESSERACT_CMD` | Path to the Tesseract binary (`tesseract` on Linux). |
 | `MEDIFACT_ENCRYPTION_KEY` | Fernet key. **Generated and written to `.env` on first run if empty.** Keep it safe: without it, encrypted records can't be read. |
 | `MEDIFACT_DB_PATH`, `MEDIFACT_UPLOAD_DIR` | Runtime storage (`data/`, gitignored). |
@@ -185,6 +186,9 @@ assistant agents, safety rules, auth and crypto, user scoping, PDF generation, e
 5. Note: Community Cloud storage is ephemeral, so use it for demos, not real records.
 
 ## Known limitations
+- **Groq free tier:** about 8,000 tokens/minute and ~100 requests/day per model. Each assistant question uses 2–3 calls.
+  Per-minute limits are waited out automatically; when the daily quota runs out the app says so. Rehearse the demo
+  with `MEDIFACT_MOCK_LLM=1` so the live quota is saved for judging, or use a paid Groq tier.
 - **Reminders are in-app and calendar-based only.** Streamlit can't push notifications when the app is closed. The Dashboard and Medications pages refresh every minute and show toasts while open, browser notifications work while the tab is open, and the `.ics` export puts reminders in your phone's calendar.
 - **OCR on handwriting is imperfect.** That's why every field must be verified by the patient before it's used. Low-confidence fields are highlighted.
 - Demo mode (no Groq key) uses a deterministic rule-based extractor and template answers. It's realistic for the synthetic documents, but a real LLM is far better on unseen layouts.

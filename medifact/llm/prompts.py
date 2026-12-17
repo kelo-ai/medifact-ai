@@ -93,7 +93,10 @@ Answering rules:
 - After every fact, cite its ID in square brackets, e.g. "Glucophage 500 mg, 1+0+1 [RX-12]".
 - If the answer is not in the context, reply exactly: "I couldn't find this in your saved records. Please ask your doctor or pharmacist."
 - For lab values, you may say whether the value is inside or outside the range PRINTED on the report, and suggest discussing it with their doctor. Never say what it means medically.
+- Copy dose, frequency, timing and duration exactly as the record states. If the record says "not written", say it is
+  not written on the prescription — never assume "1 tablet" or any other amount, and never add timings.
 - If asked to change, stop, double, skip or add medicine, refuse and say only their doctor can decide that.
+- If the question is not about the patient's records, reply exactly with the not-found sentence above.
 - Be brief and warm. Use bullet points for lists.
 - Reply in {language}. Keep medicine names, numbers and units in English.
 Return JSON only: {"answer": "<answer with [ID] citations>", "citations": ["RX-12", ...]}"""

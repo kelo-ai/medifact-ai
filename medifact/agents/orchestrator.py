@@ -26,7 +26,7 @@ from medifact.ocr.reader import read_document
 
 def friendly(exc: Exception) -> str:
     if isinstance(exc, LLMUnavailable):
-        return LLMUnavailable.user_message
+        return exc.user_message
     if isinstance(exc, DuplicateDocument):
         return "This file is already in your vault."
     return "Something went wrong while processing this step. Your upload is saved; please try again."
@@ -263,6 +263,11 @@ def build_assistant_graph():
 
     def safety_out(s: dict) -> dict:
         r = s["result"]
+        if r.get("small_talk"):  # fixed help text written by us, not generated
+            from medifact.models.schemas import SafetyDecision
+
+            return {"output_safety": SafetyDecision(status="pass"), "final_text": r["answer"], "citations": [],
+                    "status": "pass", "_summary": "output pass — fixed help message (no AI text)"}
         d = SafetyAgent(s["conn"]).check_answer(r["answer"], r["context_text"], r["valid_ids"], s["user_id"],
                                                 urdu=s["lang_used"] == "ur")
         text = d.safe_text if d.status == "block" else r["answer"]

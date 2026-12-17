@@ -47,9 +47,10 @@ def _resolve(path_str: str) -> Path:
 @dataclass
 class Settings:
     groq_api_key: str = ""
-    model_reasoning: str = "llama-3.3-70b-versatile"
-    model_fast: str = "llama-3.1-8b-instant"
-    model_vision: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+    model_reasoning: str = "openai/gpt-oss-120b"
+    model_fast: str = "openai/gpt-oss-20b"
+    model_vision: str = "qwen/qwen3.8-27b"
+    vision_max_tokens: int = 900
     tesseract_cmd: str = field(default_factory=_default_tesseract)
     encryption_key: str = ""
     db_path: Path = field(default_factory=lambda: ROOT_DIR / "data" / "medifact.db")
@@ -92,9 +93,10 @@ def load_settings() -> Settings:
     key, generated = _ensure_encryption_key(env("MEDIFACT_ENCRYPTION_KEY", ""))
     return Settings(
         groq_api_key=env("GROQ_API_KEY", ""),
-        model_reasoning=env("GROQ_MODEL_REASONING", "llama-3.3-70b-versatile"),
-        model_fast=env("GROQ_MODEL_FAST", "llama-3.1-8b-instant"),
-        model_vision=env("GROQ_MODEL_VISION", "meta-llama/llama-4-scout-17b-16e-instruct"),
+        model_reasoning=env("GROQ_MODEL_REASONING", "openai/gpt-oss-120b"),
+        model_fast=env("GROQ_MODEL_FAST", "openai/gpt-oss-20b"),
+        model_vision=env("GROQ_MODEL_VISION", "qwen/qwen3.8-27b"),
+        vision_max_tokens=int(env("GROQ_VISION_MAX_TOKENS", "900") or 900),
         tesseract_cmd=env("TESSERACT_CMD", "") or _default_tesseract(),
         encryption_key=key,
         db_path=_resolve(env("MEDIFACT_DB_PATH", "data/medifact.db")),

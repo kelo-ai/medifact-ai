@@ -264,7 +264,7 @@ class SafetyAgent:
                                safe_text=BLOCKED_MESSAGE_UR if urdu else BLOCKED_MESSAGE_EN)
             self._log(user_id, "assistant_output", d)
             return d
-        if self.use_llm_verifier:
+        if self.use_llm_verifier and not is_not_found(answer):  # a bare not-found reply states no facts to verify
             v = self.verify_with_llm(context_text, answer)
             if v is None:
                 status = "warn"

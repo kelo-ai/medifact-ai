@@ -22,6 +22,71 @@ class LLMUnavailable(Exception):
     user_message = "AI service is busy, please retry in a moment."
 
 
+class LLMConfigError(LLMUnavailable):
+    """Non-retryable: bad key, retired/unknown model, rejected request. Retrying will not help."""
+
+    user_message = ("AI is not set up correctly (the configured model or API key was rejected). "
+                    "Open 'System status' in the sidebar for details.")
+
+
+class LLMRateLimited(LLMUnavailable):
+    """Groq usage limit hit. Per-minute limits clear quickly; daily request limits do not."""
+
+    def __init__(self, msg: str, retry_in: float | None = None) -> None:
+        super().__init__(msg)
+        self.retry_in = retry_in
+        if retry_in is not None:
+            self.user_message = (f"The free Groq plan's per-minute limit was reached. Please try again in about "
+                                 f"{max(5, int(retry_in) + 1)} seconds.")
+        else:
+            self.user_message = ("The Groq account has used its request quota for now (free plan). AI features will "
+                                 "work again when the quota resets — see 'System status' in the sidebar.")
+
+
+RATE_LIMIT_BUDGET_S = 25.0  # how long one call may wait out per-minute limits (a spinner is showing)
+
+
+def _parse_duration_s(text: str | None) -> float | None:
+    """Groq reset headers look like '40.042s', '697ms', '2h52m48s', '1m2.5s'."""
+    if not text:
+        return None
+    import re as _re
+
+    total, found = 0.0, False
+    for num, unit in _re.findall(r"([\d.]+)(ms|h|m|s)", text):
+        found = True
+        total += float(num) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600}[unit]
+    if not found:
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    return total
+
+
+def _rate_limit_wait(exc: Exception) -> tuple[float | None, bool]:
+    """(seconds to wait, is_daily_quota). Daily = the request quota is exhausted and resets in minutes/hours."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    msg = str(exc).lower()
+    remaining_req = headers.get("x-ratelimit-remaining-requests")
+    if remaining_req == "0" or "requests per day" in msg or "(rpd)" in msg or "tokens per day" in msg or "(tpd)" in msg:
+        return None, True
+    if "request too large" in msg:
+        return None, True  # waiting won't help: the single request exceeds the limit
+    wait = _parse_duration_s(headers.get("retry-after")) or _parse_duration_s(headers.get("x-ratelimit-reset-tokens"))
+    return (min(wait, RATE_LIMIT_BUDGET_S) + 0.5 if wait is not None else 5.0), False
+
+
+# Models that can't answer chat prompts: never use them as a fallback.
+NON_CHAT_MARKERS = ("whisper", "orpheus", "guard", "safeguard", "tts", "playai", "distil")
+# Preferred replacements when a configured model has been retired (first available wins).
+FALLBACK_PREFERENCE = {
+    "reasoning": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"],
+    "fast": ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+    "vision": ["qwen/qwen3.8-27b"],
+}
+
+
 def _log_call(prompt_name: str, model: str, usage: Any, latency_ms: int, status: str) -> None:
     """Telemetry only: no patient text is stored."""
     try:
@@ -44,6 +109,15 @@ def parse_json_text(text: str) -> dict:
     if start == -1 or end == -1:
         raise ValueError("No JSON object in model output")
     return json.loads(text[start:end + 1])
+
+
+def _short_reason(exc: Exception) -> str:
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])[:200]
+    return str(exc)[:200]
 
 
 class BaseLLM:
@@ -99,51 +173,76 @@ class LLMClient(BaseLLM):
                 self.status_notes.append(f"Could not list Groq models ({type(exc).__name__}); using configured names.")
         return self._available
 
+    def _role(self, model: str) -> str:
+        st = get_settings()
+        return "vision" if model == st.model_vision else "fast" if model == st.model_fast else "reasoning"
+
     def resolve(self, model: str) -> str:
+        """Use the configured model if the key can see it; otherwise a chat-capable replacement (logged in
+        System status). Never falls back to speech/guard models."""
         if model in self._resolved:
             return self._resolved[model]
         avail = self.available_models()
         chosen = model
         if avail and model not in avail:
-            def common(a: str, b: str) -> int:
-                n = 0
-                for x, y in zip(a, b):
-                    if x != y:
-                        break
-                    n += 1
-                return n
-
-            best = max(avail, key=lambda m: common(m, model))
-            if common(best, model) >= 5:
-                chosen = best
-                self.status_notes.append(f"Model '{model}' unavailable — using '{best}'.")
+            chat = [m for m in avail if not any(x in m.lower() for x in NON_CHAT_MARKERS)]
+            role = self._role(model)
+            preferred = [m for m in FALLBACK_PREFERENCE[role] if m in chat]
+            if preferred:
+                chosen = preferred[0]
+            elif chat and role != "vision":
+                chosen = chat[0]
+            if chosen != model:
+                self.status_notes.append(f"Model '{model}' is not available on this Groq key — using '{chosen}'. "
+                                         f"Update GROQ_MODEL_{role.upper()} in .env.")
             else:
-                self.status_notes.append(f"Model '{model}' unavailable and no same-family fallback found.")
+                self.status_notes.append(f"Model '{model}' is not available on this Groq key and no {role} "
+                                         f"replacement was found. Available: {', '.join(chat) or 'none'}.")
         self._resolved[model] = chosen
         return chosen
 
     # ----------------------------------------------------------- calls
     def _call(self, prompt_name: str, model: str, **kwargs: Any) -> str:
-        from groq import APIConnectionError, APITimeoutError, RateLimitError, InternalServerError
+        from groq import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
 
         model = self.resolve(model)
+        if model.startswith("openai/gpt-oss") and "reasoning_effort" not in kwargs:
+            # hidden reasoning tokens count against per-minute token limits: keep quick tasks cheap
+            kwargs["reasoning_effort"] = "low" if self._role(model) == "fast" else "medium"
         delay = 1.0
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        waited = 0.0
+        attempt = 0
+        while True:
+            attempt += 1
             start = time.perf_counter()
             try:
                 resp = self._client.chat.completions.create(model=model, **kwargs)
                 _log_call(prompt_name, model, resp.usage, int((time.perf_counter() - start) * 1000), "ok")
                 return resp.choices[0].message.content or ""
-            except (RateLimitError, APITimeoutError, APIConnectionError, InternalServerError) as exc:
+            except RateLimitError as exc:
+                _log_call(prompt_name, model, None, int((time.perf_counter() - start) * 1000), "RateLimitError")
+                wait, daily = _rate_limit_wait(exc)
+                if daily or wait is None or waited + wait > RATE_LIMIT_BUDGET_S:
+                    note = (f"Groq rate limit on '{model}': {_short_reason(exc)}" if daily or wait is None else
+                            f"Groq per-minute token limit on '{model}' — retry in ~{int(wait)} s")
+                    if note not in self.status_notes:
+                        self.status_notes.append(note)
+                    raise LLMRateLimited(str(exc), retry_in=None if daily else wait) from exc
+                time.sleep(wait)
+                waited += wait
+            except (APITimeoutError, APIConnectionError, InternalServerError) as exc:
                 _log_call(prompt_name, model, None, int((time.perf_counter() - start) * 1000), type(exc).__name__)
-                if attempt == MAX_ATTEMPTS:
+                if attempt >= MAX_ATTEMPTS:
                     raise LLMUnavailable(str(exc)) from exc
                 time.sleep(delay)
                 delay *= 2
             except Exception as exc:
-                _log_call(prompt_name, model, None, int((time.perf_counter() - start) * 1000), "error")
-                raise LLMUnavailable(str(exc)) from exc
-        raise LLMUnavailable("unreachable")
+                _log_call(prompt_name, model, None, int((time.perf_counter() - start) * 1000),
+                          f"error:{type(exc).__name__}")
+                note = f"Groq rejected '{model}': {type(exc).__name__} — {_short_reason(exc)}"
+                if note not in self.status_notes:
+                    self.status_notes.append(note)
+                raise LLMConfigError(str(exc)) from exc
 
     def chat(self, messages: list[dict], model: str, json_mode: bool = False, temperature: float = 0.1,
              prompt_name: str = "unnamed") -> str:
@@ -159,7 +258,8 @@ class LLMClient(BaseLLM):
             {"type": "text", "text": prompt},
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
         ]}]
-        kwargs: dict[str, Any] = {"messages": messages, "temperature": 0.1}
+        kwargs: dict[str, Any] = {"messages": messages, "temperature": 0.1,
+                                  "max_tokens": get_settings().vision_max_tokens}
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         return self._call(prompt_name, model, **kwargs)

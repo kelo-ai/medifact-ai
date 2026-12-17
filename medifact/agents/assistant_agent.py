@@ -27,6 +27,19 @@ def keyword_intent(question: str) -> str:
     return "general"
 
 
+SMALL_TALK = re.compile(r"^\s*(hi+|hello|hey|salam|salaam|assalam[ou]? ?alaikum|aoa|thanks?|thank you|shukriya|ok(ay)?|"
+                        r"السلام علیکم|سلام|شکریہ|ہیلو)?[\s!?.؟،,]*$", re.IGNORECASE)
+HELP_EN = ("Hello! I can answer questions about your own saved records — for example your medicines and how they "
+           "were prescribed, your lab results and the ranges printed on your reports, or your health history. "
+           "Try: “What medicines am I taking?” or “When was my last HbA1c test?”")
+HELP_UR = ("السلام علیکم! میں آپ کے محفوظ ریکارڈ کے بارے میں سوالوں کے جواب دے سکتا ہوں — جیسے آپ کی دوائیں، لیب کے نتائج "
+           "اور صحت کی تاریخ۔ مثال: “میری دوائیں کون سی ہیں؟”")
+
+
+def is_small_talk(question: str) -> bool:
+    return bool(SMALL_TALK.match(question or ""))
+
+
 class AssistantAgent:
     name = "Assistant Agent"
 
@@ -45,6 +58,10 @@ class AssistantAgent:
             return keyword_intent(question), "keywords"
 
     def answer(self, user_id: int, question: str, language: str, history: list[dict] | None = None) -> dict:
+        if is_small_talk(question):  # no records needed, no AI call spent
+            return {"answer": HELP_UR if language == "ur" else HELP_EN, "citations": [], "intent": "greeting",
+                    "intent_method": "rules", "context_items": [], "context_text": "", "valid_ids": set(),
+                    "small_talk": True}
         intent, intent_method = self.intent(question)
         items = retrieval.build_context(self.conn, user_id, question, intent)
         context_text = retrieval.format_context(items)

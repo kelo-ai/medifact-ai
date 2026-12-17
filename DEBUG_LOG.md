@@ -107,3 +107,11 @@ All covered by `tests/test_review_regressions.py`.
 ### Login timing revealed whether an email is registered
 - Fix: bcrypt runs against a dummy hash for unknown emails. (The lockout message still implies the account exists; accepted for usability.)
 - Test added: `test_login_unknown_email_still_runs_bcrypt`.
+
+### 2026-12-18 — Live AI: every request showed "AI service is busy"
+- Symptom: with a real `GROQ_API_KEY`, every assistant question and upload failed in ~100 ms with the generic busy message.
+- Root cause 1: the spec's models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `llama-4-scout`) no longer exist on Groq for this key (`404 model_not_found`). The fallback only matched name prefixes, so it kept the dead name; it could also have picked a guard/speech model.
+- Root cause 2: non-retryable errors were reported as "busy", which hid the cause.
+- Root cause 3: the free tier allows 8,000 tokens/minute and ~100 requests/day per model; retries waited only 1 s + 2 s.
+- Fix: models → `openai/gpt-oss-120b` (reasoning), `openai/gpt-oss-20b` (fast), `qwen/qwen3.8-27b` (vision, `max_tokens` 900 under its 1,000 output-tokens/minute limit). Role-aware, chat-only fallback with notes in System status. `LLMConfigError` / `LLMRateLimited` with specific messages. Per-minute limits are waited out using Groq's reset headers (≤ 25 s). `reasoning_effort=low` for fast tasks. Greetings answered without any AI call. Bare not-found replies skip the LLM verifier. The prompt forbids assuming a dose that isn't written (the verifier had correctly blocked an invented Lipitor dose).
+- Test added: `test_retired_model_falls_back_to_chat_model`, `test_rate_limit_classification`, `test_rate_limited_message_is_specific`, `test_small_talk_answered_without_llm`, `test_not_found_reply_skips_llm_verifier`. Live-verified against Groq: assistant (EN/UR, citations, refusal, not-found), text extraction and vision extraction.

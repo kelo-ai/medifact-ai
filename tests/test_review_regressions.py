@@ -191,3 +191,64 @@ def test_login_unknown_email_still_runs_bcrypt(conn, monkeypatch):
     monkeypatch.setattr(auth, "check_password", lambda p, h: calls.append(h) or real(p, h))
     assert not auth.login(conn, "nobody@example.com", "whatever1").ok
     assert calls  # same work as a real account → no timing oracle
+
+
+# ------------------------------------------------------------------ live-Groq issues (2026-12-18)
+def test_retired_model_falls_back_to_chat_model(settings):
+    from medifact.llm.client import LLMClient
+
+    c = LLMClient.__new__(LLMClient)
+    c.status_notes, c._resolved = [], {}
+    c._available = ["whisper-large-v3", "meta-llama/llama-prompt-guard-2-86m", "openai/gpt-oss-20b",
+                    "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
+    settings.model_reasoning, settings.model_fast = "llama-3.3-70b-versatile", "llama-3.1-8b-instant"
+    assert c.resolve("llama-3.3-70b-versatile") == "openai/gpt-oss-120b"
+    assert c.resolve("llama-3.1-8b-instant") == "openai/gpt-oss-20b"
+    assert any("not available" in n for n in c.status_notes)
+
+
+def test_rate_limit_classification():
+    from medifact.llm.client import _rate_limit_wait
+
+    class Resp:
+        def __init__(self, h):
+            self.headers = h
+
+    class E(Exception):
+        def __init__(self, msg, h):
+            super().__init__(msg)
+            self.response = Resp(h)
+
+    wait, daily = _rate_limit_wait(E("Rate limit reached on tokens per minute (TPM)", {"x-ratelimit-reset-tokens": "7.5s"}))
+    assert not daily and 7 < wait < 9
+    assert _rate_limit_wait(E("Rate limit reached on requests per day (RPD)", {}))[1]
+    assert _rate_limit_wait(E("x", {"x-ratelimit-remaining-requests": "0"}))[1]
+
+
+def test_rate_limited_message_is_specific():
+    from medifact.agents.orchestrator import friendly
+    from medifact.llm.client import LLMConfigError, LLMRateLimited
+
+    assert "per-minute limit" in friendly(LLMRateLimited("x", retry_in=12))
+    assert "quota" in friendly(LLMRateLimited("x"))
+    assert "not set up correctly" in friendly(LLMConfigError("model_not_found"))
+
+
+@pytest.mark.parametrize("q", ["hi", "Hello!", "??", "salam", "السلام علیکم", "thanks"])
+def test_small_talk_answered_without_llm(conn, user_id, q):
+    from medifact.llm.client import get_llm
+
+    llm = get_llm()
+    before = list(llm.calls)
+    s = run_assistant(conn, user_id, q)
+    assert s["status"] == "pass" and "saved records" in s["final_text"] or "ریکارڈ" in s["final_text"]
+    assert llm.calls == before
+
+
+def test_not_found_reply_skips_llm_verifier(conn, user_id):
+    from medifact.agents.safety_agent import NOT_FOUND_EN
+    from medifact.llm.client import get_llm
+
+    before = list(get_llm().calls)
+    d = SafetyAgent(conn).check_answer(NOT_FOUND_EN, "", set(), user_id)
+    assert d.status == "pass" and get_llm().calls == before

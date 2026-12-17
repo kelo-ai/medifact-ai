@@ -36,7 +36,7 @@ def system_status_lines() -> list[str]:
 
     s = get_settings()
     lines = ["AI: MockLLM (demo)" if s.use_mock else f"AI: Groq · {s.model_reasoning}"]
-    lines += get_llm().status_notes[:3] if not s.use_mock else []
+    lines += get_llm().status_notes[-4:] if not s.use_mock else []
     lines.append(f"OCR: Tesseract ({ocr_lang()})" if tesseract_available() else "OCR: Tesseract not installed")
     return lines
 
