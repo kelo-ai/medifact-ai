@@ -65,10 +65,24 @@ class Settings:
         return self.mock_llm or not self.groq_api_key.strip()
 
 
+def _as_fernet_key(secret: str) -> str:
+    """Accept a real Fernet key as-is; turn any other secret (e.g. a hosting provider's generated value) into a
+    stable Fernet key by hashing it. The same secret always gives the same key."""
+    import base64
+    import hashlib
+
+    try:
+        if len(base64.urlsafe_b64decode(secret.encode())) == 32:
+            return secret
+    except Exception:
+        pass
+    return base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()).decode()
+
+
 def _ensure_encryption_key(existing: str) -> tuple[str, bool]:
     """Return a Fernet key; generate and persist one to .env if missing."""
     if existing.strip():
-        return existing.strip(), False
+        return _as_fernet_key(existing.strip()), False
     from cryptography.fernet import Fernet
 
     key = Fernet.generate_key().decode()

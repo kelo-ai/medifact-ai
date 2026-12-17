@@ -15,7 +15,7 @@ patient's own records (with citations)**, and a printable Doctor Consultation Su
 ## Contents
 - [Screens](#screens) · [Architecture](#architecture) · [The 7 agents](#the-7-agents) · [Safety design](#safety-design)
 - [Setup (Windows / Linux)](#setup) · [Demo script (under 5 minutes)](#demo-script-under-5-minutes)
-- [Testing](#testing) · [Deploying to Streamlit Community Cloud](#deploying-to-streamlit-community-cloud)
+- [Testing](#testing) · [Deploying to Render](#deploying-to-render) · [Streamlit Community Cloud](#deploying-to-streamlit-community-cloud)
 - [Known limitations](#known-limitations)
 
 ## Screens
@@ -177,6 +177,25 @@ The suite covers the frequency parser (every row of the notation table), OCR on 
 when Tesseract is installed and skip with a clear reason when it isn't), the prescription, medication, lab and
 assistant agents, safety rules, auth and crypto, user scoping, PDF generation, every page rendered through Streamlit's
 `AppTest`, and a full end-to-end journey. All LLM calls use MockLLM.
+
+## Deploying to Render
+
+The repository includes a `Dockerfile` (installs Tesseract with English + Urdu) and a `render.yaml` Blueprint.
+
+1. Push the repository to GitHub or GitLab. `.env` and `data/` are gitignored, so your key and records stay local.
+2. On Render: **New + → Blueprint** → connect the repository. Render reads `render.yaml`.
+3. Render asks for **`GROQ_API_KEY`**: paste your key. `MEDIFACT_ENCRYPTION_KEY` is generated automatically.
+4. **Apply.** The first build takes about 5–8 minutes. The app is then served at `https://medifact-ai.onrender.com` (or similar).
+5. Open the URL → **Load demo patient**.
+
+Notes
+- The Blueprint uses the **Starter** plan with a 1 GB persistent disk at `/var/data` (SQLite DB + encrypted uploads), so
+  records survive redeploys. **Never change `MEDIFACT_ENCRYPTION_KEY`** after real data exists.
+- **Free plan:** delete the `disk:` block and set `plan: free`. It works, but storage is wiped on every redeploy/restart
+  and the service sleeps after 15 minutes idle (the first visit then takes ~1 minute). That's fine for a demo, because the demo
+  patient re-seeds with one click.
+- Upload processing peaks at ~200 MB and the idle container uses ~115 MB, which fits a 512 MB instance.
+- Test the image locally: `docker build -t medifact-ai . && docker run -p 8501:8501 -e MEDIFACT_MOCK_LLM=1 medifact-ai`.
 
 ## Deploying to Streamlit Community Cloud
 1. Push the repository to GitHub (`.env` and `data/` are gitignored).

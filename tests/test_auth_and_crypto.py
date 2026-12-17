@@ -71,3 +71,14 @@ def test_upload_validation_magic_bytes():
         validate_upload(b"MZ\x90\x00 not an image")  # exe renamed to .png
     with pytest.raises(UploadError):
         validate_upload(b"%PDF" + b"0" * (10 * 1024 * 1024 + 1))
+
+
+def test_any_secret_becomes_a_stable_fernet_key():
+    from cryptography.fernet import Fernet
+
+    from medifact.config import _as_fernet_key
+
+    real = Fernet.generate_key().decode()
+    assert _as_fernet_key(real) == real                       # existing keys unchanged
+    k1, k2 = _as_fernet_key("render+generated/secret=="), _as_fernet_key("render+generated/secret==")
+    assert k1 == k2 and Fernet(k1.encode())                   # stable and valid

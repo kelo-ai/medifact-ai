@@ -1,0 +1,32 @@
+# Render Blueprint — New + → Blueprint → pick this repo.
+services:
+  - type: web
+    name: medifact-ai
+    runtime: docker
+    plan: starter            # a persistent disk needs a paid plan; see README for the free-plan variant
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /_stcore/health
+    autoDeploy: true
+    disk:
+      name: medifact-data
+      mountPath: /var/data   # SQLite DB + encrypted uploads live here and survive redeploys
+      sizeGB: 1
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false          # Render asks you for the value when you create the Blueprint
+      - key: MEDIFACT_ENCRYPTION_KEY
+        generateValue: true  # generated once and kept; never change it or old records become unreadable
+      - key: GROQ_MODEL_REASONING
+        value: openai/gpt-oss-120b
+      - key: GROQ_MODEL_FAST
+        value: openai/gpt-oss-20b
+      - key: GROQ_MODEL_VISION
+        value: qwen/qwen3.8-27b
+      - key: GROQ_VISION_MAX_TOKENS
+        value: "900"
+      - key: MEDIFACT_MOCK_LLM
+        value: "0"
+      - key: MEDIFACT_DEBUG
+        value: "0"
+      - key: SESSION_TIMEOUT_MINUTES
+        value: "30"
