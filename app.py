@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from medifact.config import DEMO_EMAIL, DEMO_PASSWORD, get_settings  # noqa: E402
 from medifact.db import repositories as repo  # noqa: E402
-from medifact.db.connection import get_conn  # noqa: E402
+from medifact.db.connection import get_conn, run_scope  # noqa: E402
 from medifact.services import auth  # noqa: E402
 from medifact.services.i18n import t  # noqa: E402
 from medifact.ui.components import esc, html_block  # noqa: E402
@@ -118,13 +118,14 @@ PAGES = [
     ("pages/8_Profile_and_Security.py", "nav_profile", ":material/shield_person:"),
 ]
 
-user_id = auth.current_user_id()
-if not user_id:
-    nav = st.navigation([st.Page(login_page, title="Welcome", icon=":material/login:")], position="hidden")
-    nav.run()
-else:
-    with safe_page("loading the app"):
-        sidebar(int(user_id))
-    demo_banner()
-    nav = st.navigation([st.Page(p, title=t(k), icon=i, default=(n == 0)) for n, (p, k, i) in enumerate(PAGES)])
-    nav.run()
+with run_scope():  # each run gets its own DB connection; unfinished writes are rolled back, never left locked
+    user_id = auth.current_user_id()
+    if not user_id:
+        nav = st.navigation([st.Page(login_page, title="Welcome", icon=":material/login:")], position="hidden")
+        nav.run()
+    else:
+        with safe_page("loading the app"):
+            sidebar(int(user_id))
+        demo_banner()
+        nav = st.navigation([st.Page(p, title=t(k), icon=i, default=(n == 0)) for n, (p, k, i) in enumerate(PAGES)])
+        nav.run()

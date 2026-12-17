@@ -121,3 +121,9 @@ All covered by `tests/test_review_regressions.py`.
 - Root cause: `logo.svg` contains newlines, which left a blank line inside the HTML passed to `st.markdown`. In CommonMark a blank line ends an HTML block, and the indented lines after it became a code block. AppTest checks only caught exceptions, not how the HTML rendered.
 - Fix: `logo_svg()` returns one line; new `html_block()` strips indentation and blank lines; `md()` and the login panel use it.
 - Test added: `test_login_page_html_renders_as_html` and `test_page_html_renders_as_html[*]` render every markdown element with markdown-it (CommonMark) and fail if HTML would appear inside a code block.
+
+### 2026-12-18 — "database is locked" on Render (Load demo patient)
+- Symptom: `sqlite3.OperationalError: database is locked` in `record_login_success` after clicking *Load demo patient*.
+- Root cause: Streamlit runs each script run in a new thread. The app kept one never-closed connection per thread. When a run was interrupted mid-write (e.g. a second click during the slow demo seeding raises Streamlit's RerunException, a BaseException), that connection kept its open transaction and the write lock forever, so every later write timed out after 15 s.
+- Fix: `run_scope()` wraps every run in `app.py`; on exit, including rerun/stop, it rolls back any unfinished transaction and closes the run's connection (this also stops a connection leaking per run).
+- Test added: `tests/test_db_locking.py`. It fails with the exact production error when the scope is disabled and passes with it.
