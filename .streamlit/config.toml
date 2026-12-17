@@ -1,0 +1,13 @@
+[theme]
+primaryColor = "#0F9D9A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F7FB"
+textColor = "#0B1F3A"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = true
+
+[server]
+maxUploadSize = 10
