@@ -85,7 +85,7 @@ with safe_page("talking to the assistant"):
                     page, label = citation_target(cid)
                     cols[j].page_link(page, label=f"[{cid}] {label}", icon=":material/link:")
 
-    with right:
+    with right, st.container(border=True):
         ui.section(t("safety_status"))
         last = next((m for m in reversed(st.session_state["chat"]) if m["role"] == "assistant"), None)
         if last:

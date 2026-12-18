@@ -114,11 +114,13 @@ h1, h2, h3, h4 { color: var(--navy); font-weight: 700; letter-spacing: -0.01em; 
 .mf-empty .title { color: var(--navy); font-weight: 650; margin-top: 6px; }
 
 /* Trace */
-.mf-trace-row { display:flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: .84rem; }
+.mf-trace-row { display:flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: .84rem; min-width: 0; }
 .mf-trace-row:last-child { border-bottom: none; }
-.mf-trace-row .agent { font-weight: 650; color: var(--navy); min-width: 150px; }
-.mf-trace-row .ms { color: var(--slate); min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
-.mf-trace-row .sum { color: var(--slate); flex: 1; }
+.mf-trace-row .agent { font-weight: 650; color: var(--navy); flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mf-trace-row .ms { color: var(--slate); flex: 0 0 auto; text-align: right; font-variant-numeric: tabular-nums; }
+.mf-trace-row .sum { color: var(--slate); flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+.mf-box { overflow-wrap: anywhere; box-sizing: border-box; max-width: 100%; }
+.mf-box ul { padding-left: 18px; }
 
 /* Chat */
 .mf-chat-user { background: var(--teal-light); border-radius: 12px 12px 2px 12px; padding: 10px 14px; margin: 8px 0 8px 15%; color: var(--navy); }

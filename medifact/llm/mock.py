@@ -19,10 +19,10 @@ from medifact.agents.safety_agent import NOT_FOUND_EN, NOT_FOUND_UR  # noqa: E40
 TEST_EXPLANATIONS = {
     "hba1c": "HbA1c measures your average blood sugar level over roughly the past 2 to 3 months.",
     "glucose": "Blood glucose measures the amount of sugar in your blood at the time the sample was taken.",
-    "cholesterol": "Total cholesterol measures the amount of cholesterol, a type of fat, carried in your blood.",
     "ldl": "LDL cholesterol measures one type of cholesterol carried in your blood.",
     "hdl": "HDL cholesterol measures one type of cholesterol carried in your blood.",
     "triglyceride": "Triglycerides measures the amount of a type of fat carried in your blood.",
+    "cholesterol": "Total cholesterol measures the amount of cholesterol, a type of fat, carried in your blood.",
     "hemoglobin": "Hemoglobin measures the protein in red blood cells that carries oxygen around the body.",
     "haemoglobin": "Haemoglobin measures the protein in red blood cells that carries oxygen around the body.",
     "creatinine": "Serum creatinine measures a waste product in the blood that is filtered out by the kidneys.",
@@ -134,11 +134,11 @@ class MockLLM(BaseLLM):
 
     def _lab_test_explanation(self, system: str, user: str) -> dict:
         name = _between_markers(user).lower()
-        for key, text in TEST_EXPLANATIONS.items():
+        for key, text in TEST_EXPLANATIONS.items():  # dict order: specific keys ("ldl") before general ones ("cholesterol")
             if key in name:
-                return {"what_it_measures": text}
+                return {"what_it_measures": text, "why_it_is_done": ""}
         return {"what_it_measures": f"This test measures a specific substance or value in your sample "
-                                    f"({_between_markers(user).strip()[:60]})."}
+                                    f"({_between_markers(user).strip()[:60]}).", "why_it_is_done": ""}
 
     def _urdu_translation(self, system: str, user: str) -> dict:
         src = _between_markers(user).strip()

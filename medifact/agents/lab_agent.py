@@ -12,13 +12,9 @@ from medifact.llm.prompts import LAB_EXTRACTION_PROMPT, LAB_TEST_EXPLANATION_PRO
 from medifact.models.schemas import LabExtraction, LLMLabOutput, TestExplanation, Translation, VerifiedLabReport
 from medifact.ocr.reader import ReadResult, read_document
 from medifact.services import heuristic_parser as hp
+from medifact.services import lab_info
 
-STATUS_SENTENCES = {
-    "above_range": "Your value is above the range printed on your report. Please discuss it with your doctor.",
-    "below_range": "Your value is below the range printed on your report. Please discuss it with your doctor.",
-    "within_range": "Your value is within the range printed on your report.",
-    "range_not_provided": "Reference range not provided on report.",
-}
+STATUS_SENTENCES = {k: v["en"] for k, v in lab_info.STATUS_SENTENCES.items()}
 GENERIC_EXPLANATION = "This is a laboratory measurement recorded on your report."
 
 _NUM = r"(\d+(?:\.\d+)?)"
@@ -120,11 +116,16 @@ class LabAgent:
         return ex, {"notes": notes, "statuses": statuses, "weak_read": not ex.tests}
 
     # ------------------------------------------------------------------ explanations
-    def explain(self, test_name: str, status: str, user_id: int | None = None) -> str:
-        """General 'what it measures' + printed-range sentence; passes the Safety Agent."""
+    def explain(self, test_name: str, user_id: int | None = None) -> str:
+        """General 'what it measures' + 'why it is usually done' (one line each). No status: that is derived from
+        the stored status at display time so it can never go stale. Curated library first; LLM output must pass
+        the Safety Agent (no condition names)."""
         from medifact.agents.safety_agent import SafetyAgent
 
-        what = GENERIC_EXPLANATION
+        info = lab_info.lookup(test_name)
+        if info:
+            return f"{info.what_en}\n{info.why_en}"
+        what, why = GENERIC_EXPLANATION, ""
         try:
             out = get_llm().chat_json(
                 [{"role": "system", "content": LAB_TEST_EXPLANATION_PROMPT},
@@ -132,13 +133,47 @@ class LabAgent:
                 model=get_settings().model_fast, schema=TestExplanation, prompt_name="LAB_TEST_EXPLANATION",
                 temperature=0.1)
             what = out.what_it_measures.strip() or GENERIC_EXPLANATION
+            why = out.why_it_is_done.strip()
         except Exception:
             pass
-        decision = SafetyAgent(self.conn, use_llm_verifier=False).check_text(what, user_id, "lab_explanation",
-                                                                             forbid_conditions=True)
-        if decision.status == "block":
+        safety = SafetyAgent(self.conn, use_llm_verifier=False)
+        if safety.check_text(what, user_id, "lab_explanation", forbid_conditions=True).status == "block":
             what = GENERIC_EXPLANATION
-        return f"{what} {STATUS_SENTENCES[status]}"
+        if why and safety.check_text(why, user_id, "lab_explanation", forbid_conditions=True).status == "block":
+            why = ""  # drop only the unsafe part; the rest is still useful
+        return f"{what}\n{why}".strip()
+
+    def describe(self, user_id: int, result: dict) -> dict:
+        """Everything the 'What is this test?' panel shows, in EN and UR. Never returns a status sentence that
+        disagrees with result['status']; Urdu status text is fixed, so it is always available."""
+        status = result.get("status")
+        out = {"status_en": lab_info.status_sentence(status, "en"), "status_ur": lab_info.status_sentence(status, "ur"),
+               "grade": lab_info.grade(status, result.get("flag_as_printed")),
+               "what_en": "", "why_en": "", "what_ur": None, "why_ur": None}
+        if out["grade"] == "critical":
+            out["status_en"] += " " + lab_info.CRITICAL_SENTENCE["en"]
+            out["status_ur"] += " " + lab_info.CRITICAL_SENTENCE["ur"]
+        info = lab_info.lookup(result.get("test_name"))
+        if info:
+            out.update(what_en=info.what_en, why_en=info.why_en, what_ur=info.what_ur, why_ur=info.why_ur)
+            return out
+        stored = (result.get("explanation_en") or "").strip()
+        en = lab_info.strip_status_sentences(stored)
+        changed = en != stored  # older rows baked a (possibly stale) status sentence into the text and its Urdu
+        if not en or en == GENERIC_EXPLANATION:  # retry an earlier failed or blocked lookup
+            fresh = self.explain(result.get("test_name") or "", user_id)
+            changed = changed or fresh != en
+            en = fresh
+        if changed and self.conn is not None:
+            repo.set_lab_explanations(self.conn, user_id, result["id"], en, None)
+            result = {**result, "explanation_en": en, "explanation_ur": None}
+        lines = [x.strip() for x in en.split("\n") if x.strip()] or [GENERIC_EXPLANATION]
+        out.update(what_en=lines[0], why_en=" ".join(lines[1:]))
+        ur = self.urdu_explanation(user_id, {**result, "explanation_en": en})
+        if ur:
+            ur_lines = [x.strip() for x in lab_info.strip_status_sentences(ur).split("\n") if x.strip()]
+            out.update(what_ur=ur_lines[0] if ur_lines else None, why_ur=" ".join(ur_lines[1:]))
+        return out
 
     def translate_ur(self, text: str) -> str | None:
         try:
@@ -179,7 +214,7 @@ class LabAgent:
             repo.add_lab_result(
                 self.conn, user_id, rid, test_name=t.test_name.strip(), value_text=t.value, value_num=value,
                 unit=t.unit, reference_range_text=t.reference_range_as_printed, range_low=low, range_high=high,
-                flag_as_printed=t.flag_as_printed, status=status, explanation_en=self.explain(t.test_name, status, user_id))
+                flag_as_printed=t.flag_as_printed, status=status, explanation_en=self.explain(t.test_name, user_id))
         return rid
 
     def trends(self, user_id: int) -> dict[str, list[dict]]:

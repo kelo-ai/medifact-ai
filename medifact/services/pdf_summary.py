@@ -24,6 +24,7 @@ from medifact.agents.lab_agent import LabAgent, normalize_test_name
 from medifact.agents.medication_agent import MedicationAgent
 from medifact.config import ASSETS_DIR, DISCLAIMER
 from medifact.db import repositories as repo
+from medifact.services import lab_info
 from medifact.services.frequency_parser import parse_frequency
 from medifact.services.i18n import PDF_HEADINGS
 
@@ -36,6 +37,7 @@ SOFT = colors.HexColor("#F4F7FB")
 AMBER_BG = colors.HexColor("#FDF3DF")
 DANGER = colors.HexColor("#D64545")
 SUCCESS = colors.HexColor("#1E9E6A")
+WARNING = colors.HexColor("#B7791F")
 
 URDU_FONT = "MediFactUrdu"
 # ReportLab does not perform OpenType shaping, so Urdu uses arabic-reshaper presentation forms. Noto Nastaliq lacks
@@ -300,14 +302,14 @@ def build_summary(conn: sqlite3.Connection, user_id: int, options: SummaryOption
         for r in results:
             groups.setdefault(normalize_test_name(r["test_name"]), []).append(r)
         rows = [["Test", "Date", "Result", "Printed range", "Status"]]
-        status_txt = {"above_range": "Above printed range", "below_range": "Below printed range",
-                      "within_range": "Within printed range", "range_not_provided": "Range not provided on report"}
         for _, rs in groups.items():
             for r in sorted(rs, key=lambda x: x["sample_date"] or "", reverse=True)[:2]:
-                color = DANGER if r["status"] in ("above_range", "below_range") else SUCCESS if r["status"] == "within_range" else SLATE
+                g = lab_info.grade(r["status"], r["flag_as_printed"])
+                color = {"normal": SUCCESS, "critical": DANGER, "abnormal_high": WARNING,
+                         "abnormal_low": WARNING}.get(g, SLATE)
                 rows.append([r["test_name"], r["sample_date"] or "—", f"{r['value_text']} {r['unit'] or ''}",
                              r["reference_range_text"] or "Not provided",
-                             Paragraph(f"<font color='{color.hexval()}'>{status_txt.get(r['status'], r['status'])}</font>",
+                             Paragraph(f"<font color='{color.hexval()}'>{lab_info.GRADE_LABELS[g]['en']}</font>",
                                        st["cell"])])
         if len(rows) == 1:
             story.append(Paragraph("No lab results in this period.", st["body"]))

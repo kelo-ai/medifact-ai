@@ -47,10 +47,9 @@ def test_extraction_from_demo_pdf(settings):
 
 
 def test_explanation_passes_safety_and_names_no_disease(conn, user_id):
-    agent = LabAgent(conn)
-    text = agent.explain("HbA1c", "above_range", user_id)
-    assert "above the range printed on your report" in text and "doctor" in text
-    assert SafetyAgent(conn, use_llm_verifier=False).check_text(text).status == "pass"
+    text = LabAgent(conn).explain("HbA1c", user_id)
+    assert "measures" in text and "usually" in text  # what it measures + why it is done
+    assert SafetyAgent(conn, use_llm_verifier=False).check_text(text, forbid_conditions=True).status == "pass"
     for word in ("diabetes", "diagnos", "treatment", "medicine"):
         assert word not in text.lower()
 
@@ -58,9 +57,60 @@ def test_explanation_passes_safety_and_names_no_disease(conn, user_id):
 def test_unsafe_explanation_replaced(conn, user_id, monkeypatch):
     from medifact.llm import mock
 
-    monkeypatch.setitem(mock.TEST_EXPLANATIONS, "hba1c", "You have diabetes, increase your dose of metformin.")
-    text = LabAgent(conn).explain("HbA1c", "above_range", user_id)
+    monkeypatch.setitem(mock.TEST_EXPLANATIONS, "zinc", "You have diabetes, increase your dose of metformin.")
+    text = LabAgent(conn).explain("Serum Zinc", user_id)
     assert "diabetes" not in text and text.startswith("This is a laboratory measurement")
+
+
+def test_curated_library_is_safe_in_both_languages(conn):
+    from medifact.services import lab_info
+
+    safety = SafetyAgent(conn, use_llm_verifier=False)
+    for _, info in lab_info._LIBRARY:
+        for text in (info.what_en, info.why_en, info.what_ur, info.why_ur):
+            assert text and safety.check_text(text, forbid_conditions=True).status == "pass", text
+    for s in lab_info.STATUS_SENTENCES.values():
+        assert s["en"] and s["ur"]
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("LDL Cholesterol", "LDL cholesterol"), ("HDL Cholesterol", "HDL cholesterol"),
+    ("Total Cholesterol", "Total cholesterol"), ("HbA1c (Glycated Hemoglobin)", "HbA1c"),
+    ("Haemoglobin", "Hemoglobin"), ("Triglycerides", "Triglycerides"), ("Fasting Blood Glucose", "Blood glucose")])
+def test_library_matches_specific_test_first(name, expected):
+    from medifact.services import lab_info
+
+    assert lab_info.lookup(name).what_en.startswith(expected)
+
+
+def test_status_sentence_follows_status_not_stale_stored_text(conn, user_id):
+    """Regression: LDL 149 with printed '< 130' showed 'within the range' from text saved with the row."""
+    rid = repo.add_lab_report(conn, user_id, None, "Lab", "2026-01-01")
+    res_id = repo.add_lab_result(
+        conn, user_id, rid, test_name="LDL Cholesterol", value_text="149", value_num=149.0, unit="mg/dL",
+        reference_range_text="< 130", range_high=130.0, status="above_range",
+        explanation_en="This is a laboratory measurement recorded on your report. "
+                       "Your value is within the range printed on your report.",
+        explanation_ur="آپ کی ویلیو رپورٹ پر چھپی ہوئی رینج کے اندر ہے۔")
+    row = next(r for r in repo.list_lab_results(conn, user_id) if r["id"] == res_id)
+    d = LabAgent(conn).describe(user_id, row)
+    assert "above the range" in d["status_en"] and "زیادہ" in d["status_ur"]
+    assert "within" not in " ".join([d["what_en"], d["why_en"], d["status_en"]])
+    assert d["what_en"].startswith("LDL cholesterol") and d["why_en"]
+    assert d["what_ur"] and d["why_ur"]  # Urdu available without any LLM call
+
+
+def test_unknown_test_old_row_is_cleaned_and_translated(conn, user_id):
+    rid = repo.add_lab_report(conn, user_id, None, "Lab", "2026-01-01")
+    res_id = repo.add_lab_result(
+        conn, user_id, rid, test_name="Serum Zinc", value_text="60", value_num=60.0, status="below_range",
+        explanation_en="This is a laboratory measurement recorded on your report. "
+                       "Your value is within the range printed on your report.")
+    row = next(r for r in repo.list_lab_results(conn, user_id) if r["id"] == res_id)
+    d = LabAgent(conn).describe(user_id, row)
+    assert "below the range" in d["status_en"] and d["status_ur"]
+    stored = next(r for r in repo.list_lab_results(conn, user_id) if r["id"] == res_id)["explanation_en"]
+    assert "within" not in stored and "Serum Zinc" in stored  # regenerated, status no longer baked in
 
 
 def _report(conn, uid, date_, hba1c):
@@ -91,3 +141,39 @@ def test_saved_results_status_and_urdu_cached(conn, user_id):
     assert ur and "HbA1c" in ur  # test name kept in Latin script
     cached = next(r for r in repo.list_lab_results(conn, user_id, rid) if r["id"] == hb["id"])
     assert cached["explanation_ur"] == ur
+
+
+@pytest.mark.parametrize("status,flag,expected", [
+    ("within_range", None, "normal"), ("above_range", "H", "abnormal_high"), ("below_range", "L", "abnormal_low"),
+    ("above_range", "HH", "critical"), ("below_range", "LL", "critical"), ("above_range", "Critical", "critical"),
+    ("range_not_provided", "Panic", "critical"), ("range_not_provided", None, "no_range"),
+    ("above_range", None, "abnormal_high")])
+def test_grade_normal_abnormal_critical(status, flag, expected):
+    from medifact.services import lab_info
+
+    assert lab_info.grade(status, flag) == expected
+
+
+def test_critical_never_inferred_from_value_alone(conn, user_id):
+    """A value far outside the printed range is Abnormal, not Critical — critical limits are never invented."""
+    from medifact.services import lab_info
+
+    assert lab_info.grade(compute_status(900.0, *parse_range("70 - 100")), None) == "abnormal_high"
+
+
+def test_critical_flag_shows_contact_doctor_sentence(conn, user_id):
+    rid = repo.add_lab_report(conn, user_id, None, "Lab", "2026-01-01")
+    res_id = repo.add_lab_result(conn, user_id, rid, test_name="Potassium", value_text="6.9", value_num=6.9,
+                                 reference_range_text="3.5 - 5.1", range_low=3.5, range_high=5.1,
+                                 flag_as_printed="HH", status="above_range")
+    row = next(r for r in repo.list_lab_results(conn, user_id) if r["id"] == res_id)
+    d = LabAgent(conn).describe(user_id, row)
+    assert d["grade"] == "critical" and "critical" in d["status_en"] and "کریٹیکل" in d["status_ur"]
+    assert SafetyAgent(conn, use_llm_verifier=False).check_text(d["status_en"], forbid_conditions=True).status == "pass"
+
+
+def test_parser_keeps_printed_critical_flag():
+    from medifact.services import heuristic_parser as hp
+
+    out = hp.parse_lab_text("Potassium 6.9 mmol/L 3.5 - 5.1 HH")
+    assert out["tests"] and out["tests"][0]["flag_as_printed"] == "HH"

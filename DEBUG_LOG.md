@@ -137,3 +137,17 @@ Found while building `demo_data/live_demo/` and checking it with real OCR, live 
 - **Critical:** CSS hid `stToolbar`, which in Streamlit 1.68 contains the button that re-opens the sidebar, so phone users (and desktop users after collapsing it) could not open the menu. Only the dev menu/deploy button are hidden now; phones get a navy 44 px menu button.
 - Mobile: no responsive CSS existed → added; sidebar `auto` (closed on phones); dose buttons moved to their own horizontal row (were truncated to "Mis…").
 - Verified with screenshots at 1400×900 and 390×844: no horizontal overflow, language switch works both ways, navigation works.
+
+### 2026-12-19 — Lab "What is this test?" said "within range" for an above-range value; no Urdu
+- Symptom: LDL Cholesterol 149 mg/dL, printed "< 130", status pill "Above printed range", but the panel said "Your value is within the range printed on your report.", showed only the generic line, and said "Urdu translation unavailable right now."
+- Root cause: (1) the status sentence was frozen into `lab_results.explanation_en` when the row was saved, so the panel read stale text instead of the `status` column. (2) The live LLM's LDL explanation mentioned "high cholesterol" / heart disease, so the Safety Agent blocked it (as it should) and only the generic line was left. (3) Urdu came from a live translation call of that whole text, so any quota or network failure meant no Urdu at all. The MockLLM also matched "cholesterol" before "ldl" and described LDL as total cholesterol.
+- Fix: new `medifact/services/lab_info.py`, a curated bilingual library (what the test measures + why it is usually done, no condition names) for about 25 common tests, plus fixed EN/UR status sentences. `LabAgent.describe()` builds the panel at display time from the row's `status`. Older rows have the baked-in sentence removed, and a generic or blocked explanation is regenerated and cached again. The LLM prompt now also asks for `why_it_is_done`, and each part passes the Safety Agent separately. The panel shows the result, the printed range and the status; the Urdu status line is always available.
+- Tests added: `test_status_sentence_follows_status_not_stale_stored_text`, `test_unknown_test_old_row_is_cleaned_and_translated`, `test_curated_library_is_safe_in_both_languages`, `test_library_matches_specific_test_first`.
+
+### 2026-12-19 — AI Assistant: Safety status / agent trace spilled out of its column
+- Root cause: each `.mf-trace-row` was one line that couldn't wrap, with fixed minimum widths (150 px agent + 60 px ms + summary), which is wider than the narrow right column.
+- Fix: rows wrap (agent + time on one line, summary below), long words break, `.mf-box` stays within its parent, and the whole Safety status panel is in a bordered `st.container`.
+
+### 2026-12-19 — Printed "HH"/"LL" flags were dropped by the rule-based lab parser
+- Root cause: the OCR flag-junk filter removed any 1–3 character tail that wasn't H/L/HI/LO, including the real critical flags HH and LL.
+- Fix: HH and LL are allowed through, and the row regex also captures "Critical"/"Panic". Test: `test_parser_keeps_printed_critical_flag`.

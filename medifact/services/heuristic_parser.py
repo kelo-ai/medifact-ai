@@ -154,7 +154,7 @@ def parse_prescription_text(text: str) -> dict:
 _LAB_ROW = re.compile(
     r"^(?P<name>[A-Za-z][A-Za-z0-9 ().,/\-]*?)\s+(?P<value>[<>]?\d+(?:\.\d+)?)\s*"
     r"(?P<unit>%|[A-Za-zµ/0-9^\.]+(?:/[A-Za-z0-9.]+)?)?\s*"
-    r"(?P<range>\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?|[<>≤≥]=?\s*\d+(?:\.\d+)?)?\s*(?P<flag>\b[HL]\b)?\s*$")
+    r"(?P<range>\d+(?:\.\d+)?\s*[-–]\s*\d+(?:\.\d+)?|[<>≤≥]=?\s*\d+(?:\.\d+)?)?\s*(?P<flag>\b(?:HH|LL|[HL]|CRITICAL|Critical|PANIC|Panic)\b)?\s*$")
 _SKIP_LAB = re.compile(r"^(test|patient|age|sex|gender|ref|reference|sample|collected|reported|lab|page|mr|date|"
                        r"report|specimen|doctor|consultant|address|phone|tel)\b", re.IGNORECASE)
 
@@ -175,7 +175,7 @@ def parse_lab_text(text: str) -> dict:
         # an unreadable flag after the range (OCR reads "L" as "E", "iE", "[b"): drop it and keep the row.
         # Status is computed from the printed range anyway, never from the flag.
         junk = _TRAILING_FLAG_JUNK.match(ln)
-        if junk and junk.group(2).upper() not in {"H", "L", "HI", "LO"}:
+        if junk and junk.group(2).upper() not in {"H", "L", "HI", "LO", "HH", "LL"}:
             ln = junk.group(1)
         m = _LAB_ROW.match(ln)
         if not m:

@@ -10,7 +10,7 @@ from medifact.db import repositories as repo
 from medifact.llm.client import LLMUnavailable, get_llm
 from medifact.llm.prompts import DOCUMENT_CLASSIFICATION_PROMPT
 from medifact.models.schemas import DocumentClassification, VerifiedLabReport, VerifiedPrescription
-from medifact.services import audit, crypto, heuristic_parser as hp
+from medifact.services import audit, crypto, heuristic_parser as hp, lab_info
 
 DOC_TYPE_LABELS = {
     "prescription": "Prescription", "lab_report": "Lab report", "discharge_summary": "Discharge summary",
@@ -161,10 +161,10 @@ class RecordsAgent:
         results = repo.list_lab_results(self.conn, user_id, lab_report_id)
         self._clear_index(user_id, "lab_reports", lab_report_id, [("lab_results", r["id"]) for r in results])
         when = rep["sample_date"] or date.today().isoformat()
-        outside = [r["test_name"] for r in results if r["status"] in ("above_range", "below_range")]
+        outside = [r["test_name"] for r in results if lab_info.is_flagged(r["status"], r["flag_as_printed"])]
         summary = f"{len(results)} test(s): " + ", ".join(r["test_name"] for r in results[:8])
         if outside:
-            summary += f". Outside printed range: {', '.join(outside)}"
+            summary += f". Abnormal or critical: {', '.join(outside)}"
         repo.add_timeline_event(self.conn, user_id, when, "lab_report", f"Lab report — {rep['lab_name'] or 'Laboratory'}",
                                 summary, "lab_reports", lab_report_id)
         repo.add_chunk(self.conn, user_id, "lab_reports", lab_report_id, f"LABR-{lab_report_id}",
@@ -174,7 +174,8 @@ class RecordsAgent:
         for r in results:
             text = (f"Lab test result: {r['test_name']} = {r['value_text']} {r['unit'] or ''}".strip()
                     + f" on {when} ({rep['lab_name'] or 'laboratory'}). Reference range printed: "
-                    + f"{r['reference_range_text'] or 'not provided'}. Status: {status_words.get(r['status'], r['status'])}.")
+                    + f"{r['reference_range_text'] or 'not provided'}. Status: {status_words.get(r['status'], r['status'])} "
+                    + f"({lab_info.grade_label(r['status'], r['flag_as_printed'])}).")
             repo.add_chunk(self.conn, user_id, "lab_results", r["id"], f"LAB-{r['id']}", text)
         return {"events": 1, "chunks": len(results) + 1}
 

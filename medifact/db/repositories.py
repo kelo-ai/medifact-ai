@@ -339,6 +339,13 @@ def list_lab_results(conn: sqlite3.Connection, user_id: int, lab_report_id: int 
     return _rows(conn.execute(sql + " ORDER BY l.sample_date, r.id", params))
 
 
+def set_lab_explanations(conn: sqlite3.Connection, user_id: int, result_id: int, text_en: str,
+                         text_ur: str | None) -> None:
+    conn.execute("UPDATE lab_results SET explanation_en = ?, explanation_ur = ? WHERE user_id = ? AND id = ?",
+                 (text_en, text_ur, user_id, result_id))
+    conn.commit()
+
+
 def set_lab_explanation_ur(conn: sqlite3.Connection, user_id: int, result_id: int, text: str) -> None:
     conn.execute("UPDATE lab_results SET explanation_ur = ? WHERE user_id = ? AND id = ?", (text, user_id, result_id))
     conn.commit()

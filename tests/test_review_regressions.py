@@ -121,8 +121,8 @@ def test_unsafe_urdu_translation_not_shown_or_cached(conn, user_id, monkeypatch)
 def test_lab_explanation_naming_a_condition_is_replaced(conn, user_id, monkeypatch):
     from medifact.llm import mock
 
-    monkeypatch.setitem(mock.TEST_EXPLANATIONS, "hba1c", "HbA1c is used to monitor diabetes.")
-    assert "diabetes" not in LabAgent(conn).explain("HbA1c", "above_range", user_id)
+    monkeypatch.setitem(mock.TEST_EXPLANATIONS, "zinc", "Serum zinc is used to monitor diabetes.")
+    assert "diabetes" not in LabAgent(conn).explain("Serum Zinc", user_id)
 
 
 # ------------------------------------------------------------------ medication agent correctness

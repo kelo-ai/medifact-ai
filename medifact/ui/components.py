@@ -53,6 +53,18 @@ STATUS_LABEL = {
 }
 
 
+GRADE_KIND = {"normal": "success", "abnormal_high": "warning", "abnormal_low": "warning", "critical": "danger",
+              "no_range": "neutral"}
+
+
+def lab_pill(status: str | None, flag_as_printed: str | None = None, lang: str = "en") -> str:
+    """Normal / Abnormal / Critical pill for a lab result (critical only when the report prints a critical flag)."""
+    from medifact.services import lab_info
+
+    g = lab_info.grade(status, flag_as_printed)
+    return f'<span class="mf-pill {GRADE_KIND[g]}">{esc(lab_info.GRADE_LABELS[g][lang])}</span>'
+
+
 def status_pill(status: str, label: str | None = None) -> str:
     kind = STATUS_KIND.get(status, "neutral")
     text = label or STATUS_LABEL.get(status) or status.replace("_", " ").capitalize()

@@ -98,6 +98,7 @@ class LLMLabOutput(BaseModel):
 
 class TestExplanation(BaseModel):
     what_it_measures: str
+    why_it_is_done: str = ""
 
 
 class Translation(BaseModel):

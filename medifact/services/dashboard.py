@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from medifact.agents.lab_agent import normalize_test_name
 from medifact.agents.medication_agent import MedicationAgent
 from medifact.db import repositories as repo
+from medifact.services import lab_info
 from medifact.services.frequency_parser import parse_frequency
 from medifact.services.scheduler import DATETIME_FMT
 
@@ -54,10 +55,15 @@ def attention_items(conn: sqlite3.Connection, user_id: int) -> list[dict]:
                       "detail": "Review and verify it before it is used.",
                       "page": "pages/4_Lab_Reports.py" if d["doc_type"] == "lab_report" else "pages/2_Prescriptions.py"})
     for r in latest_results_per_test(conn, user_id):
-        if r["status"] in ("above_range", "below_range"):
-            word = "above" if r["status"] == "above_range" else "below"
-            items.append({"kind": "lab", "title": f"{r['test_name']} {r['value_text']} {r['unit'] or ''} is {word} "
-                                                   f"the printed range ({r['reference_range_text']})",
+        g = lab_info.grade(r["status"], r["flag_as_printed"])
+        if g == "critical":
+            items.append({"kind": "lab", "title": f"Critical: {r['test_name']} {r['value_text']} {r['unit'] or ''} "
+                                                   f"is marked critical on your report",
+                          "detail": lab_info.CRITICAL_SENTENCE["en"], "page": "pages/4_Lab_Reports.py"})
+        elif g in ("abnormal_high", "abnormal_low"):
+            word = "above" if g == "abnormal_high" else "below"
+            items.append({"kind": "lab", "title": f"Abnormal: {r['test_name']} {r['value_text']} {r['unit'] or ''} is "
+                                                   f"{word} the printed range ({r['reference_range_text']})",
                           "detail": "Please discuss it with your doctor.", "page": "pages/4_Lab_Reports.py"})
     return items
 

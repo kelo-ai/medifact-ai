@@ -59,7 +59,7 @@ LAB_EXTRACTION_PROMPT = """You are a careful laboratory records clerk. You COPY 
 """ + SAFETY_RULES + """
 
 Rules:
-- Copy each test exactly: test_name, value (as printed), unit, reference_range_as_printed, flag_as_printed (H/L only if printed).
+- Copy each test exactly: test_name, value (as printed), unit, reference_range_as_printed, flag_as_printed (copy H, L, HH, LL, "Critical", "Panic" etc. only if printed next to that test; else null).
 - If no reference range is printed for a test, reference_range_as_printed = null. NEVER supply a range yourself.
 - sample_date in ISO YYYY-MM-DD if printed (day/month/year convention), else null. lab_name as printed, else null.
 - confidence 0..1 per test.
@@ -72,10 +72,14 @@ Text: "Vitamin D 18 ng/mL"
 Output test: {"test_name":"Vitamin D","value":"18","unit":"ng/mL","reference_range_as_printed":null,"flag_as_printed":null,"confidence":0.9}
 """
 
-LAB_TEST_EXPLANATION_PROMPT = """Explain in 1-2 short, simple sentences what a laboratory test generally MEASURES,
-for a patient with no medical background. General education only.
-Do NOT mention any disease, cause, diagnosis, treatment, medicine, or what a high/low value means for this person.
-Return JSON only: {"what_it_measures": "..."}"""
+LAB_TEST_EXPLANATION_PROMPT = """For a patient with no medical background, explain a laboratory test in plain words.
+- what_it_measures: ONE short sentence on what the test generally measures.
+- why_it_is_done: ONE short sentence on why doctors commonly order it, described by the body part or panel it is
+  part of (for example "part of a complete blood count" or "to look at kidney function").
+General education only. Do NOT name any disease or condition (no "diabetes", "high cholesterol", "heart disease",
+"anaemia", "infection", etc.), and do NOT mention causes, diagnosis, treatment, medicines, or what a high/low value
+means for this person.
+Return JSON only: {"what_it_measures": "...", "why_it_is_done": "..."}"""
 
 URDU_TRANSLATION_PROMPT = """Translate the text into simple everyday Urdu (Urdu script) that a patient can understand.
 Keep medicine names, test names, units and all numbers in English / Latin digits exactly as written.

@@ -9,6 +9,7 @@ from medifact.agents.records_agent import RecordsAgent
 from medifact.db import repositories as repo
 from medifact.db.connection import get_conn
 from medifact.services.auth import require_login
+from medifact.services import lab_info
 from medifact.services.i18n import get_lang, t
 from medifact.ui import components as ui
 from medifact.ui.theme import safe_page
@@ -54,7 +55,7 @@ with safe_page("processing your lab report"):
                                         "test_name": st.column_config.TextColumn("Test", required=True),
                                         "value": "Result", "unit": "Unit",
                                         "reference_range_as_printed": "Reference range (as printed)",
-                                        "flag_as_printed": "Flag (H/L if printed)",
+                                        "flag_as_printed": "Flag as printed (H/L/Critical)",
                                         "check": st.column_config.TextColumn("Check", disabled=True)})
             rows = edited.to_dict("records")
             checked = st.checkbox(t("lab_verify_checkbox"), key="lab_verified")
@@ -118,29 +119,41 @@ with safe_page("processing your lab report"):
     ui.disclaimer()
     for i, rep in enumerate(reports):
         results = repo.list_lab_results(conn, uid, rep["id"])
-        outside = sum(1 for r in results if r["status"] in ("above_range", "below_range"))
+        outside = sum(1 for r in results if lab_info.is_flagged(r["status"], r["flag_as_printed"]))
+        critical = sum(1 for r in results if lab_info.grade(r["status"], r["flag_as_printed"]) == "critical")
         label = f"🧾 {rep['sample_date'] or 'Undated'} · {rep['lab_name'] or 'Laboratory'} — {len(results)} test(s)"
-        label += f" · {outside} outside printed range" if outside else ""
+        label += f" · {outside} abnormal" if outside else ""
+        label += f" · ⚠️ {critical} critical" if critical else ""
         with st.expander(label, expanded=(i == 0)):
             rows_html = "".join(
                 f"<tr><td style='padding:8px'><b>{ui.esc(r['test_name'])}</b></td>"
                 f"<td style='padding:8px'>{ui.esc(r['value_text'])} {ui.esc(r['unit'] or '')}</td>"
                 f"<td style='padding:8px'>{ui.esc(r['reference_range_text'] or 'Not provided on report')}</td>"
-                f"<td style='padding:8px'>{ui.status_pill(r['status'])}</td></tr>" for r in results)
+                f"<td style='padding:8px'>{ui.lab_pill(r['status'], r['flag_as_printed'], get_lang())}</td></tr>" for r in results)
             ui.md(f"<table style='width:100%;border-collapse:collapse'><tr style='color:#5B6B82;font-size:.8rem;"
                   f"text-align:left'><th style='padding:8px'>TEST</th><th style='padding:8px'>RESULT</th>"
                   f"<th style='padding:8px'>PRINTED RANGE</th><th style='padding:8px'>STATUS</th></tr>{rows_html}</table>")
             st.write("")
+            lang = get_lang()
+            st.caption("  ·  ".join(f"{lab_info.GRADE_ICONS[g]} {lab_info.GRADE_LABELS[g][lang]}"
+                                    for g in lab_info.GRADE_ICONS))
             for r in results:
-                with st.expander(f"❓ {t('what_is_test')} — {r['test_name']}"):
-                    st.write(r["explanation_en"] or "")
-                    if get_lang() == "ur" or st.button("اردو میں دیکھیں (Show in Urdu)", key=f"ur{r['id']}"):
-                        ur = agent.urdu_explanation(uid, r)
-                        if ur:
-                            ui.md(f'<div dir="rtl" class="urdu">{ui.esc(ur)}</div>')
-                        else:
-                            st.caption("Urdu translation unavailable right now.")
-                    st.caption("General information only — please discuss your results with your doctor.")
+                with st.expander(f"{lab_info.grade_icon(r['status'], r['flag_as_printed'])} {r['test_name']}"):
+                    d = agent.describe(uid, r)
+                    result_line = f"{r['value_text'] or '—'} {r['unit'] or ''}".strip()
+                    range_line = r["reference_range_text"] or t("range_not_on_report")
+                    ui.md(f"<p>🔬 <b>{t('lab_what_measures')}</b> {ui.esc(d['what_en'])}</p>"
+                          + (f"<p>🩺 <b>{t('lab_why_done')}</b> {ui.esc(d['why_en'])}</p>" if d["why_en"] else "")
+                          + f"<p>📊 <b>{t('lab_your_result')}</b> {ui.esc(result_line)} · {t('lab_printed_range')} "
+                            f"{ui.esc(range_line)} {ui.lab_pill(r['status'], r['flag_as_printed'], get_lang())}<br>"
+                            f"{ui.esc(d['status_en'])}</p>")
+                    if get_lang() == "ur" or st.toggle("اردو میں دیکھیں (Show in Urdu)", key=f"ur{r['id']}"):
+                        parts = [(i, x) for i, x in (("🔬", d["what_ur"]), ("🩺", d["why_ur"])) if x]
+                        ur_html = "".join(f"<p>{i} {ui.esc(x)}</p>" for i, x in parts)
+                        if not parts:
+                            ur_html = f"<p>{ui.esc(t('lab_info_ur_unavailable', 'ur'))}</p>"
+                        ui.md(f'<div dir="rtl" class="urdu">{ur_html}<p>📊 {ui.esc(d["status_ur"])}</p></div>')
+                    st.caption(f"ℹ️ {t('lab_general_info')}")
             if rep["document_id"]:
                 data = RecordsAgent(conn).load_document_bytes(uid, rep["document_id"])
                 doc = repo.get_document(conn, uid, rep["document_id"])
